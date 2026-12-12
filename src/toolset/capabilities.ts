@@ -1,0 +1,105 @@
+/**
+ * BOSS 能力清单：静态声明，不访问平台。
+ * 只描述当前真实行为；未接入的筛选明确标成 unsupported/planned，避免调用方误配。
+ */
+
+import { SCHEMA_VERSION } from '../contract/envelope.js';
+
+type FilterMode = 'server' | 'client' | 'unsupported' | 'planned';
+
+interface FilterCapability {
+  mode: FilterMode;
+  note?: string;
+}
+
+interface CommandCapability {
+  filters: Record<string, FilterCapability>;
+  pagination: { mode: string; maxLimit?: number; note?: string };
+  output: { text: boolean; json: boolean; envelope: boolean };
+}
+
+const filters = (modes: Record<string, FilterMode>): Record<string, FilterCapability> =>
+  Object.fromEntries(Object.entries(modes).map(([name, mode]) => [name, { mode }]));
+
+export function buildCapabilities(cliVersion: string) {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    cliVersion,
+    idFields: {
+      search: 'encryptGeekId',
+      recommend: 'geekId',
+      note: '列表序号每次重排，不能跨命令使用',
+    },
+    exitCodes: {
+      '0': 'success',
+      '1': 'error',
+      '2': 'auth-expired',
+      '3': 'risk-control',
+      '4': 'budget-exceeded',
+      '5': 'unsupported-filter-or-usage',
+    },
+    commands: {
+      search: {
+        filters: filters({
+          keyword: 'server',
+          job: 'server',
+          city: 'server',
+          school: 'server',
+          degree: 'server',
+          'degree-range': 'server',
+          exp: 'server',
+          'exp-range': 'server',
+          age: 'server',
+          'age-range': 'server',
+          status: 'server',
+          'job-hop': 'server',
+          active: 'server',
+          major: 'server',
+          page: 'server',
+        }),
+        pagination: {
+          mode: 'page',
+          note: '--page 从第 1 页逐页前进；每页都校验请求 page、候选人ID顺序；total 平台未提供，hasMore 由分页控件判断',
+        },
+        output: { text: true, json: true, envelope: true },
+      } as CommandCapability,
+      recommend: {
+        filters: filters({
+          jobKeyword: 'server',
+          all: 'server',
+          limit: 'server',
+          greetable: 'client',
+          unviewed: 'client',
+          'no-history': 'client',
+        }),
+        pagination: { mode: 'scroll', note: '--all 滚动到末页；--limit 同时限制加载目标与输出' },
+        output: { text: true, json: false, envelope: false },
+      } as CommandCapability,
+      list: {
+        filters: filters({ unread: 'server', all: 'server', limit: 'server', tab: 'server' }),
+        pagination: { mode: 'scroll-or-limit', note: '--all 滚动加载；--limit 限制人数' },
+        output: { text: true, json: false, envelope: false },
+      } as CommandCapability,
+      positions: {
+        filters: filters({}),
+        pagination: { mode: 'none' },
+        output: { text: true, json: false, envelope: false },
+      } as CommandCapability,
+      preview: {
+        filters: filters({ index: 'server' }),
+        pagination: { mode: 'none', note: '只预览当前列表中的一名候选人' },
+        output: { text: true, json: false, envelope: false },
+      } as CommandCapability,
+      greet: {
+        filters: filters({ job: 'server', index: 'server' }),
+        pagination: { mode: 'none' },
+        output: { text: true, json: false, envelope: false },
+      } as CommandCapability,
+      'greet-batch': {
+        filters: filters({ job: 'server', limit: 'server', execute: 'server', 'include-viewed': 'server' }),
+        pagination: { mode: 'none', note: '按当前已加载的推荐列表批量执行；默认 dry-run' },
+        output: { text: true, json: false, envelope: false },
+      } as CommandCapability,
+    },
+  };
+}

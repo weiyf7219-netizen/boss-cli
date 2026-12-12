@@ -3,6 +3,7 @@ import { TimeoutError } from 'puppeteer-core';
 import type { ElementHandle, Frame, HTTPRequest, HTTPResponse, Page } from 'puppeteer-core';
 import { RESUME_PREVIEW_OPEN_GAP_MS, sleepRandom } from '../browser/index.js';
 import { withBossSessionPage } from '../common/boss_session_page.js';
+import type { EnvelopeMeta } from '../contract/envelope.js';
 import {
   type GreetCardDialogState,
   type SearchPoolNoneDiagnostic,
@@ -198,6 +199,29 @@ type NormalSearchCandidate = {
   contactText: string;
 };
 
+export type NormalSearchData = {
+  kind: 'normal-search';
+  keyword: string;
+  job: string;
+  city: string;
+  filters: {
+    degree: string;
+    schools: string[];
+    exp: string;
+    age: string;
+    others: string[];
+  };
+  candidates: Array<NormalSearchCandidate & { index: number; encryptGeekId: string }>;
+};
+
+export type NormalSearchCommandResult = {
+  text: string;
+  data: NormalSearchData;
+  meta: EnvelopeMeta;
+};
+
+export type NormalSearchResult = string | NormalSearchCommandResult;
+
 export function isBossChatSearchUrl(url: string): boolean {
   try {
     const u = new URL(url);
@@ -354,10 +378,33 @@ export async function assertNormalSearchPageReadyForPreview(page: Page): Promise
   return frame;
 }
 
-export async function runKeywordSearch(page: Page, frame: Frame, keyword: string, expected: ExpectedSearchState): Promise<{ frame: Frame; candidateIds: string[] }> {
+/** 当前页面已选岗位 → 本次请求 jobId；没有选岗绑定证据时直接停止 */
+function resolveSearchJobId(page: Page, expected: ExpectedSearchState): string {
   const selected = selectedSearchJobs.get(page);
   const jobId = expected.job === '不限职位' ? '' : selected && selected.label === expected.job ? selected.id : undefined;
   if (jobId === undefined) throw new Error('缺少当前已选岗位与请求 jobId 的绑定证据；停止关键词搜索。');
+  return jobId;
+}
+
+/** 等待本次结果响应的候选人 ID 按顺序应用到当前列表 */
+async function waitForSearchIdsApplied(page: Page, ids: string[]): Promise<void> {
+  try {
+    await page.waitForFunction(`(() => {
+      if (location.pathname !== "/web/chat/search") throw new Error("搜索期间页面已离开搜索页。");
+      ${VISIBLE_SEARCH_IFRAME_SCRIPT}
+      const doc = iframe?.contentDocument;
+      if (!doc) return false;
+      const expectedIds = ${JSON.stringify(ids)};
+      const actualIds = Array.from(doc.querySelectorAll(".geek-info-card")).map(card => card.__vue__?.$props?.geek?.geekCard?.encryptGeekId);
+      return actualIds.length === expectedIds.length && actualIds.every((id, i) => id === expectedIds[i]);
+    })()`, { timeout: SEARCH_FRAME_READY_TIMEOUT_MS, polling: 100 });
+  } catch (error) {
+    throw new Error(`本次搜索结果候选人ID未应用到当前列表：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+export async function runKeywordSearch(page: Page, frame: Frame, keyword: string, expected: ExpectedSearchState): Promise<{ frame: Frame; candidateIds: string[] }> {
+  const jobId = resolveSearchJobId(page, expected);
   const pending = new Set<HTTPRequest>();
   let resolveResult!: (value: HTTPResponse) => void;
   let rejectResult!: (error: Error) => void;
@@ -394,19 +441,7 @@ export async function runKeywordSearch(page: Page, frame: Frame, keyword: string
     if (ids.some((id: unknown) => typeof id !== 'string' || !id.trim()) || new Set(ids).size !== ids.length) {
       throw new Error('结果响应缺少唯一候选人ID；停止搜索。');
     }
-    try {
-      await page.waitForFunction(`(() => {
-        if (location.pathname !== "/web/chat/search") throw new Error("搜索期间页面已离开搜索页。");
-        ${VISIBLE_SEARCH_IFRAME_SCRIPT}
-        const doc = iframe?.contentDocument;
-        if (!doc) return false;
-        const expectedIds = ${JSON.stringify(ids)};
-        const actualIds = Array.from(doc.querySelectorAll(".geek-info-card")).map(card => card.__vue__?.$props?.geek?.geekCard?.encryptGeekId);
-        return actualIds.length === expectedIds.length && actualIds.every((id, i) => id === expectedIds[i]);
-      })()`, { timeout: SEARCH_FRAME_READY_TIMEOUT_MS, polling: 100 });
-    } catch (error) {
-      throw new Error(`本次搜索结果候选人ID未应用到当前列表：${error instanceof Error ? error.message : String(error)}`);
-    }
+    await waitForSearchIdsApplied(page, ids);
     const resultFrame = await settleNormalSearchFrame(page, { ...expected, keyword }, 'results');
     const applied = await resultFrame.evaluate(`(() => {
       const expectedIds = ${JSON.stringify(ids)};
@@ -420,6 +455,123 @@ export async function runKeywordSearch(page: Page, frame: Frame, keyword: string
     page.off('request', started);
     page.off('response', responded);
   }
+}
+
+type SearchPaginationState = {
+  current: number | null;
+  last: number | null;
+  nextDisabled: boolean;
+};
+
+/** 读取搜索 iframe 内平台分页控件的当前页 / 末页 / 下一页是否可用 */
+async function readSearchPagination(frame: Frame): Promise<SearchPaginationState> {
+  return (await frame.evaluate(`(() => {
+    const roots = Array.from(document.querySelectorAll('.options-pages'));
+    const root = roots.find((el) => Array.from(el.querySelectorAll('a')).some((a) => /^\\d+$/.test((a.textContent || '').trim())));
+    if (!root) return { current: null, last: null, nextDisabled: true };
+    const links = Array.from(root.querySelectorAll('a'));
+    const numbers = links.map((a) => (a.textContent || '').trim()).filter((t) => /^\\d+$/.test(t)).map(Number);
+    const selected = links.find((a) => a.classList.contains('selected'));
+    const next = links[links.length - 1];
+    return {
+      current: selected ? Number((selected.textContent || '').trim()) : null,
+      last: numbers.length > 0 ? Math.max(...numbers) : null,
+      nextDisabled: !next || next.classList.contains('disabled'),
+    };
+  })()`)) as SearchPaginationState;
+}
+
+/**
+ * 从第 1 页逐页点到 targetPage。
+ * 每一页都必须收到绑定关键词/岗位且 page 精确匹配的业务响应，并等 DOM 顺序一致。
+ */
+export async function gotoSearchResultPage(
+  page: Page,
+  frame: Frame,
+  expected: ExpectedSearchState,
+  targetPage: number,
+): Promise<{ frame: Frame; candidateIds: string[]; hasMore: boolean }> {
+  if (!Number.isInteger(targetPage) || targetPage < 1) {
+    throw new Error(`页码必须是大于等于 1 的整数，收到 ${targetPage}。`);
+  }
+  const keyword = expected.keyword ?? '';
+  const jobId = resolveSearchJobId(page, expected);
+  let currentFrame = frame;
+  let currentPage = 1;
+  let candidateIds: string[] = [];
+
+  while (currentPage < targetPage) {
+    const nextPage = currentPage + 1;
+    const state = await readSearchPagination(currentFrame);
+    if (state.last === null) {
+      throw new Error(`当前搜索页没有可用的分页控件；无法读取第 ${targetPage} 页。`);
+    }
+    if (targetPage > state.last) {
+      throw new Error(`目标页 ${targetPage} 超出平台分页范围（共 ${state.last} 页）。`);
+    }
+    if (state.nextDisabled || currentPage >= state.last) {
+      throw new Error(`第 ${nextPage} 页不可用；停止翻页。`);
+    }
+
+    const pending = new Set<HTTPRequest>();
+    let resolveResult!: (value: HTTPResponse) => void;
+    let rejectResult!: (error: Error) => void;
+    const result = new Promise<HTTPResponse>((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
+    const started = (request: HTTPRequest) => {
+      const url = new URL(request.url());
+      if (request.frame() === currentFrame && url.origin === 'https://www.zhipin.com' &&
+          url.pathname === '/wapi/zpitem/web/boss/search/geeks.json' &&
+          url.searchParams.get('keywords') === keyword && url.searchParams.get('jobId') === jobId &&
+          url.searchParams.get('page') === String(nextPage)) pending.add(request);
+    };
+    const responded = (response: HTTPResponse) => { if (pending.has(response.request())) resolveResult(response); };
+    page.on('request', started);
+    page.on('response', responded);
+    const timeout = setTimeout(() => rejectResult(new Error(`没有等到第 ${nextPage} 页的结果响应；停止翻页。`)), SEARCH_FRAME_READY_TIMEOUT_MS);
+    try {
+      const clicked = await currentFrame.evaluate(`(() => {
+        const roots = Array.from(document.querySelectorAll('.options-pages'));
+        const root = roots.find((el) => Array.from(el.querySelectorAll('a')).some((a) => /^\\d+$/.test((a.textContent || '').trim())));
+        if (!root) return 'missing';
+        const next = root.querySelector('a:last-child');
+        if (!next) return 'missing';
+        if (next.classList.contains('disabled')) return 'disabled';
+        next.click();
+        return 'clicked';
+      })()`);
+      if (clicked !== 'clicked') {
+        throw new Error(clicked === 'disabled'
+          ? `第 ${nextPage} 页不可用；停止翻页。`
+          : '未找到分页下一页入口；停止翻页。');
+      }
+
+      const response = await result;
+      if (response.status() < 200 || response.status() >= 300) {
+        throw new Error(`第 ${nextPage} 页结果 HTTP ${response.status()}；停止翻页。`);
+      }
+      const payload = await response.json();
+      if (payload?.code !== 0 || !Array.isArray(payload?.zpData?.geeks) || Number(payload.zpData.page) !== nextPage) {
+        throw new Error(`第 ${nextPage} 页结果业务状态或数据结构异常（code=${payload?.code}）；停止翻页。`);
+      }
+      const ids = payload.zpData.geeks.map((geek: { geekCard?: { encryptGeekId?: unknown } }) => geek?.geekCard?.encryptGeekId);
+      if (ids.some((id: unknown) => typeof id !== 'string' || !id.trim()) || new Set(ids).size !== ids.length) {
+        throw new Error(`第 ${nextPage} 页结果缺少唯一候选人ID；停止翻页。`);
+      }
+      await waitForSearchIdsApplied(page, ids);
+      currentFrame = await settleNormalSearchFrame(page, { ...expected, keyword }, 'results');
+      candidateIds = ids;
+      currentPage = nextPage;
+      if (currentPage < targetPage) await sleepRandom(800, 1500);
+    } finally {
+      clearTimeout(timeout);
+      page.off('request', started);
+      page.off('response', responded);
+    }
+  }
+
+  const finalState = await readSearchPagination(currentFrame);
+  const hasMore = finalState.last !== null ? currentPage < finalState.last : false;
+  return { frame: currentFrame, candidateIds, hasMore };
 }
 
 async function readNormalSearchKeyword(frame: Frame): Promise<string> {
@@ -1459,6 +1611,56 @@ export async function selectNormalSearchJobHop(frame: Frame, label: string): Pro
 }
 
 /**
+ * 牛人活跃度：与「跳槽频率」同一个下拉控件，用 placeholder 定位。
+ * 选项文案由平台下发，只接受完全匹配；选错时把平台当前可选项原样列出。
+ */
+export async function selectNormalSearchActive(frame: Frame, label: string): Promise<string> {
+  const target = normalizeFilterLabel(label);
+  if (!target) {
+    return '';
+  }
+
+  const opened = await evalWithPanelRetry<{ ok: boolean; reason?: string }>(
+    frame,
+    `(() => {
+      const wrap = document.querySelector('.more-filter-container input.ipt[placeholder="牛人活跃度"]')?.closest(".dropdown-wrap");
+      if (!wrap) return { ok: false, reason: "no_root" };
+      const trigger = wrap.querySelector(".dropdown-select");
+      if (!(trigger instanceof HTMLElement)) return { ok: false, reason: "no_root" };
+      trigger.scrollIntoView({ block: "center", inline: "nearest" });
+      trigger.click();
+      return { ok: true };
+    })()`,
+  );
+  if (!opened.ok) {
+    throw new Error(`未找到「牛人活跃度」筛选项，等了 ${FILTER_PANEL_TIMEOUT_MS / 1000}s。`);
+  }
+  await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+
+  const picked = (await frame.evaluate(`(() => {
+    const norm = (v) => (v ?? "").replace(/\\s+/g, "").trim();
+    const wrap = document.querySelector('.more-filter-container input.ipt[placeholder="牛人活跃度"]')?.closest(".dropdown-wrap");
+    if (!wrap) return { ok: false, reason: "no_root" };
+    const options = Array.from(wrap.querySelectorAll(".dropdown-menu li"));
+    const want = norm(${JSON.stringify(target)});
+    const hit = options.find((el) => norm(el.textContent) === want);
+    if (!(hit instanceof HTMLElement)) {
+      return { ok: false, reason: "not_found", options: options.map((el) => norm(el.textContent)) };
+    }
+    hit.click();
+    return { ok: true, label: norm(hit.textContent) };
+  })()`)) as FilterClickResult;
+
+  if (!picked.ok) {
+    throw new Error(
+      `牛人活跃度没有「${target}」这一项。可选：${(picked.options ?? []).join('｜') || '（菜单未展开）'}`,
+    );
+  }
+  await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+  return picked.label ?? target;
+}
+
+/**
  * 专业：点 `.major-input-ui` 弹出 `.major-dialog` 弹层（`v-transfer-dom`，挂在 body 上，
  * 但仍在同一个 iframe 文档里），在搜索框里打专业名 → 点联想项 → 点「确定」。
  *
@@ -1906,6 +2108,7 @@ function renderNormalSearchCandidates(
     degree?: string;
     exp?: string;
     age?: string;
+    page?: number;
     schools?: string[];
     others?: string[];
   },
@@ -1915,6 +2118,7 @@ function renderNormalSearchCandidates(
   // meta 里的每一项都来自**页面实时状态**，不是入参——打入参的话粘在平台上的旧条件不会显示。
   const conds = [
     meta.job ? `当前岗位：${meta.job}` : '',
+    meta.page && meta.page > 1 ? `第 ${meta.page} 页` : '',
     meta.city ? `城市：${meta.city}` : '',
     meta.degree ? `学历：${meta.degree}` : '',
     (meta.schools ?? []).length > 0 ? `院校：${(meta.schools ?? []).join('+')}` : '',
@@ -1924,7 +2128,7 @@ function renderNormalSearchCandidates(
   ].filter(Boolean);
   const lines = [
     `常规搜索结果（${titleKeyword}${conds.length > 0 ? `；${conds.join('；')}` : ''}）`,
-    `共 ${candidates.length} 人`,
+    `${meta.page && meta.page > 1 ? '本页' : '共'} ${candidates.length} 人`,
   ];
   if (candidates.length === 0) {
     return lines.join('\n');
@@ -2450,11 +2654,18 @@ export type NormalSearchOptions = {
   status?: string[];
   /** 跳槽频率，单选：5年少于3份 / 时间≥1年 */
   jobHop?: string;
+  /** 牛人活跃度，单选；传平台下拉里的完整文案（如「今日活跃」） */
+  active?: string;
   /** 专业，可多选，最多 10 个 */
   majors?: string[];
+  /** 结果页码，1-based；默认 1。翻页通过平台分页控件逐页前进。 */
+  page?: number;
+  /** 返回结构化结果（text/data/meta），供 --json / --envelope 使用；默认仍是纯文本 */
+  structured?: boolean;
 };
 
-export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessionPage = withBossSessionPage): Promise<string> {
+export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessionPage = withBossSessionPage): Promise<NormalSearchResult> {
+  const startedAt = Date.now();
   const kw = (opts.keyword ?? '').trim();
   const jobKw = (opts.jobKeyword ?? '').trim();
   const city = (opts.city ?? defaultSearchCityFromEnv()).trim();
@@ -2476,7 +2687,12 @@ export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessio
   }
   const status = (opts.status ?? []).map((s) => s.trim()).filter(Boolean);
   const jobHop = (opts.jobHop ?? '').trim();
+  const active = (opts.active ?? '').trim();
   const majors = (opts.majors ?? []).map((s) => s.trim()).filter(Boolean);
+  const targetPage = Number(opts.page ?? 1);
+  if (!Number.isInteger(targetPage) || targetPage < 1) {
+    throw new Error(`--page 必须是大于等于 1 的整数，收到 ${opts.page}。`);
+  }
   if (kw.length > 20) {
     throw new Error('常规搜索关键词最多 20 个字符。');
   }
@@ -2485,7 +2701,34 @@ export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessio
       await invalidateSearchSnapshots(page);
       let frame = await ensureInNormalSearchPage(page);
       if (!kw) {
-        return '未提供关键词，本次仅进入搜索页，未执行查询。\n已清除旧搜索快照。请提供关键词执行 boss search <关键词>。';
+        const text = '未提供关键词，本次仅进入搜索页，未执行查询。\n已清除旧搜索快照。请提供关键词执行 boss search <关键词>。';
+        if (!opts.structured) return text;
+        return {
+          text,
+          data: {
+            kind: 'normal-search',
+            keyword: '',
+            job: '',
+            city: '',
+            filters: { degree: '', schools: [], exp: '', age: '', others: [] },
+            candidates: [],
+          },
+          meta: {
+            fetchedAt: new Date().toISOString(),
+            durationMs: Date.now() - startedAt,
+            page: 1,
+            pageSize: 0,
+            hasMore: null,
+            total: null,
+            effective: { keyword: '', job: jobKw, city },
+            queryEcho: null,
+            queryEchoSource: 'request',
+            applied: [],
+            ignored: [],
+            stopReason: 'end',
+            note: '未提供关键词，未执行查询',
+          },
+        };
       }
 
       /**
@@ -2542,12 +2785,32 @@ export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessio
       if (jobHop) {
         await selectNormalSearchJobHop(frame, jobHop);
       }
+      if (active) {
+        await selectNormalSearchActive(frame, active);
+      }
       if (majors.length > 0) {
         await selectNormalSearchMajors(frame, majors);
       }
 
       const result = await runKeywordSearch(page, frame, kw, { job: expectedJob, ...(city ? { city } : {}) });
       frame = await settleNormalSearchFrame(page, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, 'results');
+
+      let candidateIds = result.candidateIds;
+      let hasMore = false;
+      if (targetPage > 1) {
+        const paged = await gotoSearchResultPage(
+          page,
+          frame,
+          { job: expectedJob, keyword: kw, ...(city ? { city } : {}) },
+          targetPage,
+        );
+        frame = paged.frame;
+        candidateIds = paged.candidateIds;
+        hasMore = paged.hasMore;
+      } else {
+        const pagination = await readSearchPagination(frame);
+        hasMore = pagination.last !== null ? pagination.last > 1 : false;
+      }
 
       // 回显一律读页面实时状态，不打入参——见 readSelectedDegree 的注释。
       const [
@@ -2573,8 +2836,8 @@ export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessio
         throw new Error('读取结果时搜索条件已变化；未创建搜索快照。');
       }
       if (!isBossChatSearchUrl(page.url()) || await getSearchFrame(page) !== frame) throw new Error('读取结果时页面或搜索 frame 已变化；未创建搜索快照。');
-      const candidates = await captureSearchPoolSnapshot(frame, result.candidateIds, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) });
-      return renderNormalSearchCandidates(candidates, {
+      const candidates = await captureSearchPoolSnapshot(frame, candidateIds, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) });
+      const text = renderNormalSearchCandidates(candidates, {
         keyword: currentKeyword || kw,
         job: currentJob,
         city: currentCity,
@@ -2582,8 +2845,96 @@ export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessio
         schools: currentSchools,
         exp: currentExp,
         age: currentAge,
+        ...(targetPage > 1 ? { page: targetPage } : {}),
         others,
       });
+      if (!opts.structured) return text;
+
+      const effective = {
+        keyword: kw,
+        job: jobKw,
+        city,
+        degree,
+        degreeRange,
+        schools,
+        exp,
+        expRange,
+        age,
+        ageRange,
+        status,
+        jobHop,
+        active,
+        majors,
+      };
+      const applied: string[] = [];
+      if (kw) applied.push('keyword');
+      if (jobKw) applied.push('job');
+      if (city) applied.push('city');
+      if (schools.length > 0) applied.push('school');
+      if (degree) applied.push('degree');
+      if (degreeRange) applied.push('degree-range');
+      if (exp) applied.push('exp');
+      if (expRange) applied.push('exp-range');
+      if (age) applied.push('age');
+      if (ageRange) applied.push('age-range');
+      if (status.length > 0) applied.push('status');
+      if (jobHop) applied.push('job-hop');
+      if (active) applied.push('active');
+      if (majors.length > 0) applied.push('major');
+      if (targetPage > 1) applied.push('page');
+
+      return {
+        text,
+        data: {
+          kind: 'normal-search',
+          keyword: currentKeyword || kw,
+          job: currentJob,
+          city: currentCity,
+          filters: {
+            degree: currentDegree,
+            schools: currentSchools,
+            exp: currentExp,
+            age: currentAge,
+            others,
+          },
+          candidates: candidates.map((candidate, index) => ({
+            ...candidate,
+            index: index + 1,
+            encryptGeekId: candidate.candidateId,
+          })),
+        },
+        meta: {
+          fetchedAt: new Date().toISOString(),
+          durationMs: Date.now() - startedAt,
+          page: targetPage,
+          pageSize: candidates.length,
+          hasMore,
+          total: null,
+          effective: { ...effective, page: targetPage },
+          resolved: {
+            keyword: currentKeyword || kw,
+            job: currentJob,
+            city: currentCity,
+          },
+          queryEcho: {
+            keyword: currentKeyword || kw,
+            job: currentJob,
+            city: currentCity,
+            degree: currentDegree,
+            schools: currentSchools,
+            exp: currentExp,
+            age: currentAge,
+            others,
+          },
+          queryEchoSource: 'platform',
+          applied,
+          ignored: [],
+          stopReason: hasMore ? 'limit' : 'end',
+          note: hasMore
+            ? `page：已到第 ${targetPage} 页，平台仍有后续页`
+            : 'single-page/末页：当前页之后平台没有更多页',
+        },
+      };
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

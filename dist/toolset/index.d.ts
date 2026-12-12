@@ -1,10 +1,12 @@
 import { CHAT_LIST_TABS, parseChatListTab, type ChatListTab, type ListCandidatesOptions, type ListFetchMode } from './list.js';
 import { type ChatPageAction } from './action.js';
-import { type NormalSearchOptions } from './normal-search.js';
+import { type NormalSearchOptions, type NormalSearchResult } from './normal-search.js';
 export { parseFilterLabels, normalizeFilterLabel, parseRangeArg, expTokenToIndex, degreeTokenToIndex, degreeSliderLabel, expSliderLabel, ageTokenToLabel, defaultSearchCityFromEnv, } from './normal-search.js';
 export type { NormalSearchOptions };
 export { runReload } from './reload.js';
 export { runFavorite, type FavoriteCommand } from './favorite.js';
+import { type RecommendListOptions } from './recommend.js';
+import { type BatchGreetOptions } from './greet.js';
 export type { ChatPageAction };
 export type { DeepSearchGeekItem } from './deep-search.js';
 export { CHAT_LIST_TABS, parseChatListTab, type ChatListTab, type ListCandidatesOptions, type ListFetchMode, };
@@ -37,13 +39,13 @@ export declare function implBossSearch(opts?: {
     bonusRequirements?: string[];
     match?: boolean;
 }): Promise<string>;
-export declare function implNormalSearch(opts?: NormalSearchOptions): Promise<string>;
+export declare function implNormalSearch(opts?: NormalSearchOptions): Promise<NormalSearchResult>;
 export declare function implBossSearchSet(opts: {
     jobKeyword?: string;
     coreRequirements?: string[];
     bonusRequirements?: string[];
 }): Promise<string>;
-export declare function implRecommend(jobKeyword?: string): Promise<string>;
+export declare function implRecommend(jobKeyword?: string, options?: RecommendListOptions): Promise<string>;
 export declare function implPreview(opts: {
     candidateTarget: string;
     candidateIndex?: number;
@@ -54,5 +56,6 @@ export declare function implRecommendGreet(opts: {
     index?: number;
     dryRun?: boolean;
 }): Promise<string>;
+export declare function implRecommendGreetBatch(opts: BatchGreetOptions): Promise<string>;
 export { implSetBaiduCredentials } from './baidu_credentials.js';
 //# sourceMappingURL=index.d.ts.map

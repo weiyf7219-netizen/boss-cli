@@ -31,6 +31,23 @@ const sessionGreetProducedGeekIds = new Set<string>();
 
 const RECOMMEND_CARD_ROOT_SELECTOR = '.candidate-card-wrap:not(.anonymous-geek-guide-card)';
 const RECOMMEND_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
+/** --all 的硬上限：避免列表无限加载把一次只读命令拖死 */
+const RECOMMEND_SCROLL_MAX_CARDS = 300;
+const RECOMMEND_SCROLL_TIMEOUT_MS = 90_000;
+const RECOMMEND_SCROLL_SETTLE_MS = { min: 800, max: 1500 } as const;
+
+export type RecommendListOptions = {
+  /** 滚动加载到平台“没有更多” */
+  all?: boolean;
+  /** 最多输出多少名候选人；同时作为滚动加载的目标条数 */
+  limit?: number;
+  /** 只保留当前可打招呼的人 */
+  greetable?: boolean;
+  /** 只保留未看过的人 */
+  unviewed?: boolean;
+  /** 只保留没有同事沟通记录的人 */
+  noHistory?: boolean;
+};
 
 export type CandidateListSource = 'recommend' | 'favorites';
 export type CandidateListSelection = {
@@ -407,6 +424,94 @@ export async function assertRecommendPageReadyForPreview(page: Page): Promise<Fr
   return assertRecommendPageReady(page, '预览候选人');
 }
 
+type RecommendScrollState = {
+  count: number;
+  finished: boolean;
+  loading: boolean;
+  error: boolean;
+};
+
+async function readRecommendScrollState(frame: Frame): Promise<RecommendScrollState> {
+  return (await frame.evaluate(`(() => {
+    const root = ${JSON.stringify(RECOMMEND_CARD_ROOT_SELECTOR)};
+    const cards = document.querySelectorAll(root);
+    const view = document.querySelector(".list-wrap.card-list-wrap")?.__vue__?.$props;
+    return {
+      count: cards.length,
+      finished: view?.finished === true,
+      loading: view?.loading === true,
+      error: view?.error === true,
+    };
+  })()`)) as RecommendScrollState;
+}
+
+/**
+ * 滚动推荐列表直到平台标记 finished 或到达 targetCount。
+ * 每次滚动后都要求 DOM 卡片数增长或 loading 结束；连续无增长直接报错，不假装读到全部。
+ */
+export async function loadAllRecommendCards(frame: Frame, targetCount?: number): Promise<number> {
+  const deadline = Date.now() + RECOMMEND_SCROLL_TIMEOUT_MS;
+  let lastCount = -1;
+  let stalled = 0;
+
+  for (;;) {
+    const state = await readRecommendScrollState(frame);
+    if (state.error) {
+      throw new Error('推荐列表加载出错；停止滚动。');
+    }
+    if (state.count > RECOMMEND_SCROLL_MAX_CARDS) {
+      throw new Error(`推荐列表超过 ${RECOMMEND_SCROLL_MAX_CARDS} 人仍未到末页；请用 --limit 限定范围。`);
+    }
+    if (state.finished) {
+      return state.count;
+    }
+    if (targetCount !== undefined && state.count >= targetCount) {
+      return state.count;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`滚动加载推荐列表超时（已加载 ${state.count} 人，平台仍未标记结束）。`);
+    }
+    if (state.loading) {
+      await sleepRandom(300, 700);
+      continue;
+    }
+    if (state.count > lastCount) {
+      lastCount = state.count;
+      stalled = 0;
+    } else {
+      stalled += 1;
+      if (stalled >= 3) {
+        throw new Error(`连续滚动后推荐列表仍停留在 ${state.count} 人，且平台未标记结束；停止。`);
+      }
+    }
+
+    await frame.evaluate(`(() => {
+      const root = ${JSON.stringify(RECOMMEND_CARD_ROOT_SELECTOR)};
+      const cards = Array.from(document.querySelectorAll(root));
+      const last = cards[cards.length - 1];
+      if (last instanceof HTMLElement) last.scrollIntoView({ block: "end", inline: "nearest" });
+      const list = document.querySelector(".list-wrap.card-list-wrap");
+      if (list) list.scrollTop = list.scrollHeight;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      return true;
+    })()`);
+    await sleepRandom(RECOMMEND_SCROLL_SETTLE_MS.min, RECOMMEND_SCROLL_SETTLE_MS.max);
+  }
+}
+
+/** 推荐结果的客户端筛选；index 始终保留平台列表里的原始序号。 */
+export function filterRecommendCandidates(
+  candidates: RecommendCandidate[],
+  options: RecommendListOptions,
+): RecommendCandidate[] {
+  let out = candidates;
+  if (options.greetable) out = out.filter((c) => c.canGreet);
+  if (options.unviewed) out = out.filter((c) => !c.hasViewed);
+  if (options.noHistory) out = out.filter((c) => !c.hasHistoryChat);
+  if (options.limit !== undefined && options.limit > 0) out = out.slice(0, options.limit);
+  return out;
+}
+
 export async function readRecommendList(frame: Frame, source: CandidateListSource = 'recommend'): Promise<RecommendCandidate[]> {
   const list = CANDIDATE_LISTS[source];
   return (await frame.evaluate(`(async () => {
@@ -585,6 +690,49 @@ export async function clickGreet(
   }
 }
 
+/** 按平台 encryptGeekId 定位并点击“打招呼”，避免同名候选人点错。 */
+export async function clickGreetById(frame: Frame, geekId: string): Promise<{ message: string; name: string }> {
+  const result = (await frame.evaluate(`(() => {
+    ${CANDIDATE_COMPONENT_SCRIPT}
+    const norm = (v) => (v ?? "").replace(/\\s+/g, " ").trim();
+    const targetId = ${JSON.stringify(geekId)};
+    const cards = Array.from(document.querySelectorAll(${JSON.stringify(RECOMMEND_CARD_ROOT_SELECTOR)}));
+    if (cards.length === 0) return { kind: "empty" };
+    const target = cards.find((card) => candidateId(card) === targetId);
+    if (!target) return { kind: "not_found" };
+    const name = norm(target.querySelector(".name-wrap .name")?.textContent) || norm(target.querySelector(".name")?.textContent);
+    const btn = target.querySelector(".button-chat-wrap .btn.btn-greet");
+    if (!(btn instanceof HTMLElement)) return { kind: "no_btn", name };
+    const disabled = /disabled|forbid|ban/i.test(btn.className ?? "") || btn.getAttribute("disabled") !== null;
+    if (disabled) return { kind: "disabled", name };
+    btn.scrollIntoView({ block: "center", inline: "nearest" });
+    btn.click();
+    return { kind: "clicked", name };
+  })()`)) as
+    | { kind: 'empty' }
+    | { kind: 'not_found' }
+    | { kind: 'no_btn'; name: string }
+    | { kind: 'disabled'; name: string }
+    | { kind: 'clicked'; name: string };
+
+  switch (result.kind) {
+    case 'empty':
+      throw new Error('推荐列表为空，无法执行打招呼。');
+    case 'not_found':
+      throw new Error(`推荐列表中已找不到 geekId=${geekId} 的候选人；停止。`);
+    case 'no_btn':
+      throw new Error(`候选人 ${result.name} 缺少“打招呼”按钮，无法执行。`);
+    case 'disabled':
+      throw new Error(`候选人 ${result.name} 已打招呼。`);
+    case 'clicked':
+      return { message: `已对 ${result.name} 点击“打招呼”。`, name: result.name };
+    default: {
+      const _x: never = result;
+      throw new Error(`未知结果：${String(_x)}`);
+    }
+  }
+}
+
 export function markGreetProduced(
   before: RecommendCandidate[],
   after: RecommendCandidate[],
@@ -645,14 +793,32 @@ export async function openCandidateListResumeDetail(
   return selected;
 }
 
-export async function runRecommend(jobKeyword?: string): Promise<string> {
+export async function runRecommend(
+  jobKeyword?: string,
+  options: RecommendListOptions = {},
+): Promise<string> {
   try {
     return await withBossSessionPage(async (page) => {
       const frame = await ensureInRecommendPage(page);
       const selectedJob = await selectRecommendJob(frame, (jobKeyword ?? '').trim());
-      const candidates = await readRecommendList(frame);
+      if (options.all || options.limit !== undefined) {
+        await loadAllRecommendCards(frame, options.limit);
+      }
+      const all = await readRecommendList(frame);
+      const candidates = filterRecommendCandidates(all, options);
       const title = selectedJob ? `当前岗位：${selectedJob}` : '当前岗位：默认';
-      return [title, '', renderRecommendList(candidates)].join('\n');
+      const filtered = options.greetable || options.unviewed || options.noHistory;
+      if (!options.all && options.limit === undefined && !filtered) {
+        return [title, '', renderRecommendList(candidates)].join('\n');
+      }
+      const notes: string[] = [];
+      if (options.all) notes.push('已滚动加载到末页');
+      if (options.limit !== undefined) notes.push(`最多 ${options.limit} 人`);
+      if (options.greetable) notes.push('仅可打招呼');
+      if (options.unviewed) notes.push('仅未看过');
+      if (options.noHistory) notes.push('仅无同事沟通');
+      const summary = filtered ? `筛选后：${candidates.length}/${all.length} 人` : `已加载：${candidates.length} 人`;
+      return [`${title}｜${notes.join('｜')}`, summary, '', renderRecommendList(candidates)].join('\n');
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

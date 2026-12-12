@@ -13,6 +13,18 @@ export type RecommendCandidate = {
     hasHistoryChat: boolean;
     hasViewed: boolean;
 };
+export type RecommendListOptions = {
+    /** 滚动加载到平台“没有更多” */
+    all?: boolean;
+    /** 最多输出多少名候选人；同时作为滚动加载的目标条数 */
+    limit?: number;
+    /** 只保留当前可打招呼的人 */
+    greetable?: boolean;
+    /** 只保留未看过的人 */
+    unviewed?: boolean;
+    /** 只保留没有同事沟通记录的人 */
+    noHistory?: boolean;
+};
 export type CandidateListSource = 'recommend' | 'favorites';
 export type CandidateListSelection = {
     source: CandidateListSource;
@@ -32,10 +44,22 @@ export declare function ensureInRecommendPage(page: Page): Promise<Frame>;
  */
 export declare function assertRecommendPageReady(page: Page, actionName: string): Promise<Frame>;
 export declare function assertRecommendPageReadyForPreview(page: Page): Promise<Frame>;
+/**
+ * 滚动推荐列表直到平台标记 finished 或到达 targetCount。
+ * 每次滚动后都要求 DOM 卡片数增长或 loading 结束；连续无增长直接报错，不假装读到全部。
+ */
+export declare function loadAllRecommendCards(frame: Frame, targetCount?: number): Promise<number>;
+/** 推荐结果的客户端筛选；index 始终保留平台列表里的原始序号。 */
+export declare function filterRecommendCandidates(candidates: RecommendCandidate[], options: RecommendListOptions): RecommendCandidate[];
 export declare function readRecommendList(frame: Frame, source?: CandidateListSource): Promise<RecommendCandidate[]>;
 export declare function renderRecommendList(candidates: RecommendCandidate[]): string;
 export declare function clickGreet(frame: Frame, target: string): Promise<{
     message: string;
+}>;
+/** 按平台 encryptGeekId 定位并点击“打招呼”，避免同名候选人点错。 */
+export declare function clickGreetById(frame: Frame, geekId: string): Promise<{
+    message: string;
+    name: string;
 }>;
 export declare function markGreetProduced(before: RecommendCandidate[], after: RecommendCandidate[]): void;
 export declare function openRecommendResumePreview(frame: Frame, target: string, index?: number): Promise<{
@@ -43,5 +67,5 @@ export declare function openRecommendResumePreview(frame: Frame, target: string,
     index: number;
 }>;
 export declare function openCandidateListResumeDetail(frame: Frame, target: string, index?: number, source?: CandidateListSource): Promise<CandidateListSelection>;
-export declare function runRecommend(jobKeyword?: string): Promise<string>;
+export declare function runRecommend(jobKeyword?: string, options?: RecommendListOptions): Promise<string>;
 //# sourceMappingURL=recommend.d.ts.map

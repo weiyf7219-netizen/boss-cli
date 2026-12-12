@@ -17,7 +17,7 @@ import {
 import { runSendChatMessage } from './send.js';
 import { withBossSessionPage } from '../common/boss_session_page.js';
 import { runBossSearch, runBossSearchSet } from './deep-search.js';
-import { runNormalSearch, type NormalSearchOptions } from './normal-search.js';
+import { runNormalSearch, type NormalSearchOptions, type NormalSearchResult } from './normal-search.js';
 export {
   parseFilterLabels,
   normalizeFilterLabel,
@@ -32,9 +32,9 @@ export {
 export type { NormalSearchOptions };
 export { runReload } from './reload.js';
 export { runFavorite, type FavoriteCommand } from './favorite.js';
-import { runRecommend } from './recommend.js';
+import { runRecommend, type RecommendListOptions } from './recommend.js';
 import { runPreview } from './preview.js';
-import { runRecommendGreet } from './greet.js';
+import { runRecommendGreet, runRecommendGreetBatch, type BatchGreetOptions } from './greet.js';
 export type { ChatPageAction };
 export type { DeepSearchGeekItem } from './deep-search.js';
 export {
@@ -124,7 +124,9 @@ export async function implBossSearch(
   return runBossSearch(opts);
 }
 
-export async function implNormalSearch(opts: NormalSearchOptions = {}): Promise<string> {
+export async function implNormalSearch(
+  opts: NormalSearchOptions = {},
+): Promise<NormalSearchResult> {
   return runNormalSearch(opts);
 }
 
@@ -136,8 +138,11 @@ export async function implBossSearchSet(opts: {
   return runBossSearchSet(opts);
 }
 
-export async function implRecommend(jobKeyword?: string): Promise<string> {
-  return runRecommend(jobKeyword);
+export async function implRecommend(
+  jobKeyword?: string,
+  options: RecommendListOptions = {},
+): Promise<string> {
+  return runRecommend(jobKeyword, options);
 }
 
 export async function implPreview(opts: {
@@ -154,6 +159,10 @@ export async function implRecommendGreet(opts: {
   dryRun?: boolean;
 }): Promise<string> {
   return runRecommendGreet(opts);
+}
+
+export async function implRecommendGreetBatch(opts: BatchGreetOptions): Promise<string> {
+  return runRecommendGreetBatch(opts);
 }
 
 export { implSetBaiduCredentials } from './baidu_credentials.js';

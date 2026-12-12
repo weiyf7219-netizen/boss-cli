@@ -5,7 +5,7 @@
 
 这里是 [Viy1204/boss-cli](https://github.com/Viy1204/boss-cli)，基于 [joohw/boss-cli](https://github.com/joohw/boss-cli) 维护的 fork。npm 包名是 **`@viyzhu/boss-cli-fork`**，安装后的命令仍是 `boss`。
 
-boss-cli 通过 Puppeteer 和 CDP 驱动本机浏览器，操作 BOSS 直聘招聘端。你可以读取聊天列表、候选人摘要、推荐和搜索结果，收藏人选留待跟进，按需保存在线简历截图，也可以向已确认的候选人发送消息或打招呼。它输出纯文本，不内置对话式 Agent，也不提供 JSON 输出参数。
+boss-cli 通过 Puppeteer 和 CDP 驱动本机浏览器，操作 BOSS 直聘招聘端。你可以读取聊天列表、候选人摘要、推荐和搜索结果，收藏人选留待跟进，按需保存在线简历截图，也可以向已确认的候选人发送消息或打招呼。它默认输出纯文本；`boss search` 可用 `--json` / `--envelope` 输出结构化结果，不内置对话式 Agent。
 
 当前源码版本为 **0.8.8**。本版新增收藏、列出收藏与取消收藏，并修正预览提示及 OCR 失败时的截图路径输出，详见 [CHANGELOG.md](./CHANGELOG.md) 和 [0.8.8 正式版](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.8)。本 fork 同时维护搜索条件与结果校验、搜索池候选人定位、浏览器跨命令复用、验证页循环中止和简历截图等行为。平台页面、账号权限和额度仍决定命令能否执行。
 
@@ -194,14 +194,30 @@ boss shutdown
 | `boss list [--unread]` | 读取全部或未读聊天列表 |
 | `boss chat <姓名> [--strict]` | 打开已有会话，默认包含匹配，`--strict` 精确匹配；输出摘要和当前已加载消息 |
 | `boss chat [姓名] --index <序号> [--unread] [--strict]` | 按聊天列表序号打开会话，提供姓名时同时校验姓名 |
-| `boss recommend [岗位关键字]` | 进入推荐页，可按岗位关键字切岗，读取推荐列表 |
-| `boss search [关键词] [筛选参数]` | 进入搜索页，显式提供关键词才查询并输出本轮结果 |
+| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出，后三个为客户端筛选 |
+| `boss search [关键词] [筛选参数] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--page` 按平台分页前进，`--json`/`--envelope` 输出结构化数据 |
+| `boss capabilities` | 输出机器可读的能力清单（筛选生效方式、分页、稳定 ID、退出码） |
 | `boss preview <姓名>` / `boss preview [姓名] --index <序号>` | 从当前推荐或搜索快照定位唯一候选人，预览在线简历并保存截图，消耗平台查看额度 |
 | `boss action resume` | 在当前候选人会话打开在线简历并保存截图，受平台权限与额度限制 |
 | `boss action history` | 在当前候选人会话读取“同事沟通”和“我的沟通”记录 |
 | `boss favorite --list` | 进入互动页并刷新「收藏牛人」，读取平台当前已加载收藏列表，创建独立序号快照 |
 | `boss positions` | 读取职位及开放、待开放、已关闭状态 |
 | `boss jd <名称>` | 读取指定职位 JD，缓存到 `~/.boss-cli/jd/`；命中已有缓存时直接返回缓存 |
+
+### 机器可读输出与退出码
+
+`boss search` 默认仍输出纯文本。需要给 Agent / 脚本消费时：
+
+```bash
+boss search "TypeScript" --city 深圳 --page 2 --json  # 第 2 页 + 结构化 data
+boss search "TypeScript" --city 深圳 --envelope     # 输出 data + meta
+boss capabilities                                # 查能力清单，不访问平台
+```
+
+- `data.candidates[].encryptGeekId` 是本轮稳定候选人 ID；列表序号每次重排，不能跨命令使用。
+- `meta.effective` 是实际发出的参数；`meta.queryEcho` 是页面实时回显，两者分开，避免“参数传了但没生效”被静默吞掉。
+- `--page` 从第 1 页逐页点击“下一页”，每页都校验请求 `page` 与候选人 ID 顺序；`meta.hasMore` 由平台分页控件判断。平台未提供总数，`meta.total` 仍为 `null`。
+- 退出码：`0` 成功、`1` 一般错误、`2` 登录失效、`3` 风控、`4` 权益/预算不足、`5` 参数或能力不支持。
 
 ### 发送消息与处理会话
 
@@ -221,6 +237,7 @@ boss shutdown
 | `boss favorite <姓名>` / `boss favorite [姓名] --index <序号> [--remove]` | 在当前搜索、推荐或收藏快照定位唯一人选，默认设为已收藏，`--remove` 设为未收藏，状态已满足时不点击 |
 | `boss greet <姓名> [--job <岗位>]` | 在当前已加载的推荐列表打招呼，不自动切页 |
 | `boss greet [关键词] --index <序号> [--job <岗位>] [--dry-run]` | 在搜索池定位并操作人选，受下方快照与确认规则约束 |
+| `boss greet-batch [--job <岗位>] [--limit <1-10>] [--execute] [--include-viewed]` | 推荐池批量打招呼；默认 dry-run，必须显式 `--execute` 且同时给 `--limit` 才点击 |
 
 `action resume` 是读取在线简历，索要附件简历用 `action request-attachment-resume`。`send` 一次发送给当前会话，`greet` 一次操作一个人选。CLI 没有批量发送命令。
 
@@ -236,6 +253,31 @@ boss shutdown
 - 正式执行优先使用账号权益。仅在弹层明确显示权益不足且确认不可用时，才切换并验证畅聊卡模式。切换开聊模式会影响后续平台操作。
 - `--dry-run` 仅支持搜索池，会点击沟通入口，读取确认弹层后取消，不点最终确认，也不修改持久开聊模式。推荐页不支持此参数。入口点击后若没有弹层，须人工核对平台状态，不能保证没有直接发送。
 - 提交确认不可撤回。命令退出成功或弹层关闭，只能说明已提交确认，不证明已发送或实际扣费。核对平台会话和额度后再登记结果，结果不明时不要自动补发。
+
+### 推荐列表滚动与批量打招呼
+
+推荐列表默认只读当前已加载的一屏。需要更多人时：
+
+```bash
+boss recommend "硬件工程师" --all                 # 滚动到平台末页（最多 300 人）
+boss recommend "硬件工程师" --limit 50            # 加载并最多输出 50 人
+boss recommend "硬件工程师" --greetable --no-history  # 只保留可打招呼、无同事沟通的人
+```
+
+- `--greetable` / `--unviewed` / `--no-history` 是客户端筛选；输出里的序号仍是平台列表原始序号，可直接给 `preview --index` / `greet --index` 使用。
+- 输出继续按“常规推荐 / 打招呼产生的推荐”两组展示，不会合并来源。
+
+批量打招呼默认只出计划：
+
+```bash
+boss greet-batch --job "硬件工程师" --limit 3            # dry-run，不点击
+boss greet-batch --job "硬件工程师" --limit 3 --execute  # 实际点击 3 人
+```
+
+- 必须显式 `--execute` **且同时给 `--limit`** 才会点击；单次上限 10 人。
+- 每人点击前按 `geekId` 重新核对身份与按钮状态；点击后重新读列表确认状态变化。
+- 遇到权益不足、状态未确认、列表变化或风控就立即停止，并报告本批已确认点击人数；不重试、不自动补发。
+- `--include-viewed` 才会把“已看过”的人纳入候选；默认跳过。
 
 ### 会话与版本管理
 
@@ -267,6 +309,7 @@ boss shutdown
 | `--age-range <下限-上限>` | 如 `23-27`。两端接受 16 至 46 的整数、`46+`。与 `--age` 互斥 |
 | `--status <求职状态>` | 离职-随时到岗、在职-暂不考虑、在职-考虑机会、在职-月内到岗。可多选 |
 | `--job-hop <跳槽频率>` | 5年少于3份、时间≥1年。单选，`≥` 可写成 `>=` |
+| `--active <活跃度>` | 牛人活跃度，单选。传平台下拉里的完整文案（如 `今日活跃`）；不匹配时直接报错并列出平台当前可选值，不会猜近似项 |
 | `--major <专业>` | 专业名必须完全匹配，如 `计算机科学与技术`。可多选，最多 10 个 |
 
 多选值用半角或全角逗号分隔，含空格的参数值用引号包裹。
@@ -277,6 +320,7 @@ boss search "短视频" --city 深圳 --school "统招本科,985院校"
 
 ```bash
 boss search "剪辑" --status "离职-随时到岗,在职-考虑机会" --major 计算机科学与技术
+boss search "剪辑" --active 今日活跃 --page 2
 ```
 
 ```bash

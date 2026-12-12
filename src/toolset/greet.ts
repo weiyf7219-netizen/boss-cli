@@ -22,11 +22,13 @@ import {
 } from './deep-search.js';
 import {
   clickGreet,
+  clickGreetById,
   assertRecommendPageReady,
   markGreetProduced,
   readRecommendList,
   renderRecommendList,
   selectRecommendJob,
+  type RecommendCandidate,
 } from './recommend.js';
 import { greetSearchPoolOnPage, isBossChatSearchUrl } from './normal-search.js';
 import type { Page } from 'puppeteer-core';
@@ -72,6 +74,121 @@ export async function runRecommendGreet(options: GreetOptions): Promise<string> 
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     throw new Error(`执行打招呼失败：${message}`);
+  }
+}
+
+export type BatchGreetOptions = {
+  /** 本次最多实际点击多少人（1-10）。 */
+  limit?: number;
+  /** 不加 --execute 时只输出计划，不点击。 */
+  execute?: boolean;
+  /** 默认跳过已看过的候选人。 */
+  includeViewed?: boolean;
+  jobKeyword?: string;
+};
+
+/** 纯函数：从推荐列表里挑出可安全打招呼的目标。 */
+export function selectBatchGreetTargets(
+  candidates: RecommendCandidate[],
+  options: { limit: number; includeViewed?: boolean },
+): RecommendCandidate[] {
+  return candidates
+    .filter((c) => c.canGreet && !c.hasHistoryChat)
+    .filter((c) => options.includeViewed === true || !c.hasViewed)
+    .slice(0, Math.min(options.limit, 10));
+}
+
+/**
+ * 批量打招呼：默认 dry-run；必须显式 execute 才会点击，且命令层要求同时给 --limit。
+ * 每步都重新读取列表、按 geekId 验证身份与按钮状态；任何一步不确认就停止并报告已点击人数，不重试。
+ */
+export async function runRecommendGreetBatch(options: BatchGreetOptions): Promise<string> {
+  const limit = options.limit ?? 3;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
+    throw new Error(`批量打招呼 --limit 必须是 1-10 的整数，收到 ${options.limit}。`);
+  }
+  const execute = options.execute === true;
+  try {
+    return await withBossSessionPage(async (page) => {
+      const frame = await assertRecommendPageReady(page, '批量打招呼');
+      const selectedJob = await selectRecommendJob(frame, (options.jobKeyword ?? '').trim());
+      const jobLine = selectedJob ? `当前岗位：${selectedJob}` : '当前岗位：默认';
+      const savedViewport = await snapshotBossPageViewport(page);
+      try {
+        await setTempHeight(page, savedViewport, RECOMMEND_GREET_EXPAND_HEIGHT_PX);
+        await sleepRandom(
+          RECOMMEND_GREET_EXPAND_SETTLE_MS.min,
+          RECOMMEND_GREET_EXPAND_SETTLE_MS.max,
+        );
+        const before = await readRecommendList(frame);
+        const targets = selectBatchGreetTargets(before, {
+          limit,
+          includeViewed: options.includeViewed === true,
+        });
+        if (targets.length === 0) {
+          return [jobLine, '没有符合条件的候选人（需可打招呼、无沟通记录）。'].join('\n');
+        }
+        const plan = targets.map((c, i) =>
+          `${i + 1}. ${c.name}｜${c.salary || '薪资未知'}｜${c.baseInfo || '信息未知'}`,
+        );
+
+        if (!execute) {
+          return [
+            '批量打招呼（dry-run）',
+            jobLine,
+            `计划 ${targets.length} 人（上限 ${limit}）：`,
+            ...plan,
+            '',
+            '未点击任何按钮。确认后加 --execute 执行；执行时会重新核对每人状态。',
+          ].join('\n');
+        }
+
+        const done: RecommendCandidate[] = [];
+        let after = before;
+        try {
+          for (const target of targets) {
+            const current = await readRecommendList(frame);
+            const hit = current.find((c) => c.geekId === target.geekId);
+            if (!hit) {
+              throw new Error(`候选人 ${target.name} 已不在当前列表`);
+            }
+            if (!hit.canGreet || hit.hasHistoryChat) {
+              throw new Error(`候选人 ${target.name} 状态已变化（不可打招呼或已有沟通）`);
+            }
+
+            await clickGreetById(frame, target.geekId);
+            await assertNoGreetPaywallPopup(page);
+            await sleepRandom(1500, 3000);
+            after = await readRecommendList(frame);
+            markGreetProduced(current, after);
+            const updated = after.find((c) => c.geekId === target.geekId);
+            if (updated && updated.canGreet && !updated.hasHistoryChat) {
+              throw new Error(`已点击 ${target.name}，但平台状态未确认（仍显示可打招呼且无沟通记录）`);
+            }
+            done.push(target);
+            await cleanupGreetModalIfPresent(page);
+            if (done.length < targets.length) await sleepRandom(2000, 4000);
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new Error(`${message}；本批已确认点击 ${done.length} 人，停止且不重试。`, { cause: error });
+        }
+
+        return [
+          `批量打招呼完成：${done.length} 人`,
+          jobLine,
+          ...done.map((c, i) => `${i + 1}. ${c.name}｜${c.salary || '薪资未知'}｜${c.baseInfo || '信息未知'}`),
+          '',
+          '当前推荐列表：',
+          renderRecommendList(after),
+        ].join('\n');
+      } finally {
+        await resumeHeight(page, savedViewport);
+      }
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    throw new Error(`批量打招呼失败：${message}`, { cause: e });
   }
 }
 

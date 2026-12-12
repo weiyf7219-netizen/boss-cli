@@ -24,6 +24,12 @@ function fixture() {
     './banner.js': {},
     './version.js': {},
     '../common/busy_lock.js': {},
+    '../toolset/capabilities.js': { buildCapabilities: () => ({}) },
+    '../contract/envelope.js': {
+      buildEnvelope: () => ({}),
+      buildErrorEnvelope: () => ({}),
+      exitCodeForError: () => 1,
+    },
   };
   const exports = {};
   vm.runInNewContext(outputText, {

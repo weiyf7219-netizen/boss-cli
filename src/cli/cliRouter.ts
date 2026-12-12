@@ -29,6 +29,7 @@ import {
   implRecommend,
   implPreview,
   implRecommendGreet,
+  implRecommendGreetBatch,
   implSetBaiduCredentials,
   implBossSearch,
   implSendMessage,
@@ -42,6 +43,14 @@ import {
   runPackageUpdate,
 } from './version.js';
 import { acquireBusyLock, releaseBusyLock } from '../common/busy_lock.js';
+import { buildCapabilities } from '../toolset/capabilities.js';
+import {
+  buildEnvelope,
+  buildErrorEnvelope,
+  exitCodeForError,
+} from '../contract/envelope.js';
+import type { NormalSearchCommandResult } from '../toolset/normal-search.js';
+import { getPackageMeta } from './version.js';
 
 class CliError extends Error {
   constructor(message: string) {
@@ -153,6 +162,8 @@ function printHelp(): void {
       显示当前安装包名与版本，并检查 npm 是否有更新
   boss update
       通过 npm 全局更新当前安装包；本 fork 为 @viyzhu/boss-cli-fork
+  boss capabilities
+      输出机器可读的能力清单（命令、筛选、分页、稳定 ID、退出码）；不访问平台
   boss shutdown
       关闭常驻浏览器，保留浏览器数据目录；登录是否有效以平台为准，下条业务命令会重新启动浏览器
       浏览器默认有头且跨命令常驻；BOSS_BROWSER_HEADLESS 优先于 RECRUIT_BROWSER_HIDDEN
@@ -188,13 +199,16 @@ function printHelp(): void {
       读取当前职位列表（含开放/待开放/已关闭状态）；只读job_v2列表frame，统计有职位但无卡片时会报错
   boss jd <name>
       读取指定职位 JD，缓存到 ~/.boss-cli/jd/ 下的 .md；命中已有缓存时直接返回，不访问职位页
-  boss recommend [岗位关键字]
+  boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--no-history]
       进入推荐页并读取推荐列表；带岗位关键字时先在岗位下拉中模糊匹配并切换
+      --all  滚动加载到平台末页（最多 300 人）；--limit 同时作为加载目标和输出上限
+      --greetable / --unviewed / --no-history  客户端筛选：仅可打招呼 / 仅未看过 / 仅无同事沟通
+      输出仍按“常规推荐 / 打招呼产生的推荐”两组展示；序号是平台列表原始序号
   boss search [关键词] [--job <岗位>] [--city <城市>] [--school <院校要求>]
               [--degree <学历>|--degree-range <下限-上限>]
               [--exp <经验要求>|--exp-range <下限-上限>]
               [--age <年龄要求>|--age-range <下限-上限>]
-              [--status <求职状态>] [--job-hop <跳槽频率>] [--major <专业>]
+              [--status <求职状态>] [--job-hop <跳槽频率>] [--active <活跃度>] [--major <专业>] [--page <页码>]
       点击侧栏进入「搜索」页，不用goto重载；提供关键词才执行查询并输出经验证的结果
       无关键词仅进入表单并清旧快照，不应用岗位/筛选参数、不复用页面旧结果
       有关键词时先检查并清除旧筛选，再按参数重设；无残留不重复点击清空
@@ -217,8 +231,15 @@ function printHelp(): void {
       --status  求职状态，可多选用逗号分隔：离职-随时到岗 / 在职-暂不考虑 / 在职-考虑机会 /
                 在职-月内到岗
       --job-hop 跳槽频率，单选：5年少于3份 / 时间≥1年（≥ 可以写成 >=）
+      --active  牛人活跃度，单选；传平台下拉里的完整文案（如「今日活跃」）；
+                选错会列出平台当前可选值，不会替你猜
       --major   专业，可多选用逗号分隔，最多 10 个；只认完全匹配（如「计算机科学与技术」）
+      --page    结果页码，1-based（默认 1）；从第 1 页逐页点击“下一页”，
+                每页都要求请求 page 精确匹配且候选人ID顺序与 DOM 一致；超出平台页数会直接报错
       生效的筛选条件会回显在结果标题里，读的是页面实时状态而不是你传的参数
+      --json / --envelope：机器可读输出；--envelope 额外输出 meta
+        （effective / queryEcho / applied / ignored / stopReason），默认输出不变
+      稳定候选人 ID 见 --json 的 candidates[].encryptGeekId；列表序号每次重排，不能跨命令使用，且只对应当前页
       最终验证当前可见搜索iframe及预期条件；geeks响应须匹配关键词/岗位、HTTP2xx且code0，候选人ID顺序与DOM一致后才创建快照
       隐藏/最小化时非动画DOM条件用100ms轮询；不改变用户窗口状态
   boss preview <姓名> 或 boss preview [姓名] --index <序号>
@@ -237,6 +258,10 @@ function printHelp(): void {
   boss favorite --list
       进入互动页 /web/chat/interaction 并刷新「收藏牛人」标签，读取平台当前已加载收藏列表
       --list 不能与姓名、--index 或 --remove 同用；未加载全量时明确说明，不以零条DOM冒充空列表
+  boss greet-batch [--job <岗位>] [--limit <1-10>] [--execute] [--include-viewed]
+      推荐池批量打招呼；默认 dry-run，只列出计划和候选人，不点击任何按钮
+      必须显式 --execute 且同时给 --limit 才实际点击；每人按 geekId 重新核对
+      遇到权益不足、状态未确认或列表变化立即停止并报告已点击人数，不重试、不自动补发
   boss greet <姓名> [--job <岗位关键字>]
       须当前已在「推荐」(/web/chat/recommend) 且列表已加载；不自动切换列表页；旧深搜页分支暂不可用
       对当前列表中的候选人点击“打招呼”
@@ -285,6 +310,11 @@ function parseOpts(argv: string[]): {
         continue;
       }
       const key = a.slice(2);
+      // 契约开关是纯布尔量，不能把后面的关键词/参数名吃掉
+      if (key === 'envelope' || key === 'json') {
+        flags.add(key);
+        continue;
+      }
       const next = argv[i + 1];
       if (next !== undefined && !next.startsWith('-')) {
         opts[key] = next;
@@ -440,8 +470,11 @@ function startProcessingSpinner(): () => void {
 
 /**
  * 执行一条子命令并返回结果（与传入 `process.argv` 切片语义一致，不含 `boss` 本身）。
+ * 默认返回纯文本；结构化命令（目前是 search）在 --json/--envelope 时返回对象。
  */
-export async function executeCommand(argv: string[]): Promise<string> {
+export async function executeCommand(
+  argv: string[],
+): Promise<string | NormalSearchCommandResult> {
   if (argv.length === 0) {
     die('❌ 空命令');
   }
@@ -449,6 +482,11 @@ export async function executeCommand(argv: string[]): Promise<string> {
   const cmd = normalizeSubcommand(argv[0]);
   const tail = argv.slice(1);
   configureHeadlessForCommand(cmd);
+
+  if (cmd === 'capabilities') {
+    if (tail.length > 0) die('用法: capabilities');
+    return JSON.stringify(buildCapabilities(getPackageMeta().version), null, 2);
+  }
 
   if (cmd === '_baidu-keys') {
     const { rest, opts } = parseOpts(tail);
@@ -665,8 +703,9 @@ export async function executeCommand(argv: string[]): Promise<string> {
   if (cmd === 'search') {
     const { rest, opts, flags } = parseOpts(tail);
     const usage =
-      '❌ 用法: search [关键词] [--job <岗位关键字>] [--city <城市>] [--degree <学历>|--degree-range <下限-上限>] [--school <院校要求,逗号分隔>] [--exp <经验要求>|--exp-range <下限-上限>] [--age <年龄要求>|--age-range <下限-上限>] [--status <求职状态,逗号分隔>] [--job-hop <跳槽频率>] [--major <专业,逗号分隔>]';
-    if (flags.size > 0) {
+      '❌ 用法: search [关键词] [--job <岗位关键字>] [--city <城市>] [--degree <学历>|--degree-range <下限-上限>] [--school <院校要求,逗号分隔>] [--exp <经验要求>|--exp-range <下限-上限>] [--age <年龄要求>|--age-range <下限-上限>] [--status <求职状态,逗号分隔>] [--job-hop <跳槽频率>] [--active <牛人活跃度>] [--major <专业,逗号分隔>] [--page <页码>] [--json|--envelope]';
+    const badFlags = Array.from(flags).filter((f) => f !== 'json' && f !== 'envelope');
+    if (badFlags.length > 0) {
       die(usage);
     }
     const allowed = new Set([
@@ -681,13 +720,24 @@ export async function executeCommand(argv: string[]): Promise<string> {
       'age-range',
       'status',
       'job-hop',
+      'active',
       'major',
+      'page',
     ]);
     const extraOpts = Object.keys(opts).filter((k) => !allowed.has(k));
     if (extraOpts.length > 0) {
       die(usage);
     }
     const keyword = rest.join(' ').trim();
+    let page: number | undefined;
+    if (opts.page !== undefined) {
+      const rawPage = opts.page.trim();
+      const pageNum = Number(rawPage);
+      if (!/^\d+$/.test(rawPage) || !Number.isSafeInteger(pageNum) || pageNum < 1) {
+        die(`❌ search --page 必须是大于等于 1 的整数，当前值: ${opts.page || '空'}`);
+      }
+      page = pageNum;
+    }
     return implNormalSearch({
       keyword: keyword || undefined,
       jobKeyword: opts.job?.trim() || undefined,
@@ -701,7 +751,10 @@ export async function executeCommand(argv: string[]): Promise<string> {
       ageRange: opts['age-range']?.trim() || undefined,
       status: parseFilterLabels(opts.status),
       jobHop: opts['job-hop']?.trim() || undefined,
+      active: opts.active?.trim() || undefined,
       majors: parseFilterLabels(opts.major),
+      page,
+      structured: flags.has('envelope') || flags.has('json'),
     });
   }
 
@@ -766,14 +819,67 @@ export async function executeCommand(argv: string[]): Promise<string> {
 
   if (cmd === 'recommend') {
     const { rest, opts, flags } = parseOpts(tail);
+    const usage =
+      '❌ 用法: recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--no-history]';
     if (rest[0] === 'preview') {
       die('❌ 请改用: boss preview <姓名>（已不再使用 recommend preview）');
     }
-    if (Object.keys(opts).length > 0 || flags.size > 0) {
-      die('❌ 用法: recommend [岗位关键字]');
+    const allowedFlags = new Set(['all', 'greetable', 'unviewed', 'no-history']);
+    const badFlags = Array.from(flags).filter((flag) => !allowedFlags.has(flag));
+    if (badFlags.length > 0) die(usage);
+    const extraOpts = Object.keys(opts).filter((key) => key !== 'limit');
+    if (extraOpts.length > 0) die(usage);
+
+    let limit: number | undefined;
+    if (opts.limit !== undefined) {
+      const raw = opts.limit.trim();
+      const value = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1 || value > 300) {
+        die(`❌ recommend --limit 必须是 1-300 的整数，当前值: ${opts.limit || '空'}`);
+      }
+      limit = value;
     }
+
     const jobKeyword = rest.join(' ').trim();
-    return implRecommend(jobKeyword || undefined);
+    return implRecommend(jobKeyword || undefined, {
+      all: flags.has('all'),
+      ...(limit !== undefined ? { limit } : {}),
+      greetable: flags.has('greetable'),
+      unviewed: flags.has('unviewed'),
+      noHistory: flags.has('no-history'),
+    });
+  }
+
+  if (cmd === 'greet-batch') {
+    const { rest, opts, flags } = parseOpts(tail);
+    const usage =
+      '❌ 用法: greet-batch [--job <岗位关键字>] [--limit <1-10>] [--execute] [--include-viewed]';
+    if (rest.length > 0) die(usage);
+    const allowedFlags = new Set(['execute', 'include-viewed']);
+    const badFlags = Array.from(flags).filter((flag) => !allowedFlags.has(flag));
+    if (badFlags.length > 0) die(usage);
+    const extraOpts = Object.keys(opts).filter((key) => key !== 'job' && key !== 'limit');
+    if (extraOpts.length > 0) die(usage);
+
+    let limit: number | undefined;
+    if (opts.limit !== undefined) {
+      const raw = opts.limit.trim();
+      const value = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1 || value > 10) {
+        die(`❌ greet-batch --limit 必须是 1-10 的整数，当前值: ${opts.limit || '空'}`);
+      }
+      limit = value;
+    }
+    const execute = flags.has('execute');
+    if (execute && limit === undefined) {
+      die('❌ 执行批量打招呼必须显式给 --limit <1-10>，避免误点过量。');
+    }
+    return implRecommendGreetBatch({
+      ...(limit !== undefined ? { limit } : {}),
+      execute,
+      includeViewed: flags.has('include-viewed'),
+      jobKeyword: opts.job?.trim() || undefined,
+    });
   }
 
   if (cmd === 'greet') {
@@ -819,12 +925,61 @@ export async function runOneCommand(argv: string[]): Promise<void> {
     return;
   }
   try {
-    const text = await executeCommand(argv);
-    printStdout(text);
+    const result = await executeCommand(argv);
+    printCommandResult(result, argv);
   } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
-    process.exitCode = 1;
+    printCommandError(e, argv);
+    process.exitCode = exitCodeForError(e);
   }
+}
+
+function cliVersionSafe(): string {
+  try {
+    return getPackageMeta().version;
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/** 契约开关可能写成 `--envelope` 或 `--envelope=true` */
+function hasSwitch(argv: string[], name: string): boolean {
+  return argv.some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
+}
+
+function printCommandResult(result: string | NormalSearchCommandResult, argv: string[]): void {
+  if (typeof result === 'string') {
+    printStdout(result);
+    return;
+  }
+  if (hasSwitch(argv, 'envelope')) {
+    console.log(
+      JSON.stringify(
+        buildEnvelope('search', result.data, result.meta, cliVersionSafe()),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (hasSwitch(argv, 'json')) {
+    console.log(JSON.stringify(result.data, null, 2));
+    return;
+  }
+  printStdout(result.text);
+}
+
+function printCommandError(error: unknown, argv: string[]): void {
+  if (hasSwitch(argv, 'envelope')) {
+    console.error(
+      JSON.stringify(
+        buildErrorEnvelope(normalizeSubcommand(argv[0] ?? ''), error, cliVersionSafe()),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  console.error(error instanceof Error ? error.message : String(error));
 }
 
 async function runInteractiveLoop(): Promise<void> {
@@ -860,12 +1015,12 @@ async function runInteractiveLoop(): Promise<void> {
       const argv = splitShellLine(trimmed);
       try {
         const stopSpinner = startProcessingSpinner();
-        const text = await executeCommand(argv).finally(() => {
+        const result = await executeCommand(argv).finally(() => {
           stopSpinner();
         });
-        printStdout(text);
+        printCommandResult(result, argv);
       } catch (e) {
-        console.error(e instanceof Error ? e.message : e);
+        printCommandError(e, argv);
       }
     }
   } finally {

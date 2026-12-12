@@ -1,5 +1,6 @@
 import type { Frame, Page } from 'puppeteer-core';
 import { withBossSessionPage } from '../common/boss_session_page.js';
+import type { EnvelopeMeta } from '../contract/envelope.js';
 import { type GreetCardDialogState, type SearchPoolSelection } from '../common/boss_greet_card_dialog.js';
 /**
  * 默认搜索城市。**不硬编码深圳**——这个包是公开发布的，别人不一定在深圳；
@@ -61,6 +62,29 @@ type NormalSearchCandidate = {
     reason: string;
     contactText: string;
 };
+export type NormalSearchData = {
+    kind: 'normal-search';
+    keyword: string;
+    job: string;
+    city: string;
+    filters: {
+        degree: string;
+        schools: string[];
+        exp: string;
+        age: string;
+        others: string[];
+    };
+    candidates: Array<NormalSearchCandidate & {
+        index: number;
+        encryptGeekId: string;
+    }>;
+};
+export type NormalSearchCommandResult = {
+    text: string;
+    data: NormalSearchData;
+    meta: EnvelopeMeta;
+};
+export type NormalSearchResult = string | NormalSearchCommandResult;
 export declare function isBossChatSearchUrl(url: string): boolean;
 export declare function ensureInNormalSearchPage(page: Page): Promise<Frame>;
 export type ExpectedSearchState = {
@@ -73,6 +97,15 @@ export declare function assertNormalSearchPageReadyForPreview(page: Page): Promi
 export declare function runKeywordSearch(page: Page, frame: Frame, keyword: string, expected: ExpectedSearchState): Promise<{
     frame: Frame;
     candidateIds: string[];
+}>;
+/**
+ * 从第 1 页逐页点到 targetPage。
+ * 每一页都必须收到绑定关键词/岗位且 page 精确匹配的业务响应，并等 DOM 顺序一致。
+ */
+export declare function gotoSearchResultPage(page: Page, frame: Frame, expected: ExpectedSearchState, targetPage: number): Promise<{
+    frame: Frame;
+    candidateIds: string[];
+    hasMore: boolean;
 }>;
 export declare function readNormalSearchSelectedJobLabel(frame: Frame): Promise<string>;
 /**
@@ -168,6 +201,11 @@ export declare function selectNormalSearchStatus(frame: Frame, labels: string[])
  * `.gender-select` 这个 class，只有 placeholder 能把三个下拉分开。
  */
 export declare function selectNormalSearchJobHop(frame: Frame, label: string): Promise<string>;
+/**
+ * 牛人活跃度：与「跳槽频率」同一个下拉控件，用 placeholder 定位。
+ * 选项文案由平台下发，只接受完全匹配；选错时把平台当前可选项原样列出。
+ */
+export declare function selectNormalSearchActive(frame: Frame, label: string): Promise<string>;
 /**
  * 专业：点 `.major-input-ui` 弹出 `.major-dialog` 弹层（`v-transfer-dom`，挂在 body 上，
  * 但仍在同一个 iframe 文档里），在搜索框里打专业名 → 点联想项 → 点「确定」。
@@ -273,9 +311,15 @@ export type NormalSearchOptions = {
     status?: string[];
     /** 跳槽频率，单选：5年少于3份 / 时间≥1年 */
     jobHop?: string;
+    /** 牛人活跃度，单选；传平台下拉里的完整文案（如「今日活跃」） */
+    active?: string;
     /** 专业，可多选，最多 10 个 */
     majors?: string[];
+    /** 结果页码，1-based；默认 1。翻页通过平台分页控件逐页前进。 */
+    page?: number;
+    /** 返回结构化结果（text/data/meta），供 --json / --envelope 使用；默认仍是纯文本 */
+    structured?: boolean;
 };
-export declare function runNormalSearch(opts?: NormalSearchOptions, withSessionPage?: typeof withBossSessionPage): Promise<string>;
+export declare function runNormalSearch(opts?: NormalSearchOptions, withSessionPage?: typeof withBossSessionPage): Promise<NormalSearchResult>;
 export {};
 //# sourceMappingURL=normal-search.d.ts.map

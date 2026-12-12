@@ -67,10 +67,10 @@ test('tooltip浮层副本不应改变完整work和education语义资料', async 
 
 
 
-function pageFixture({ job = '不限职位', keyword = '', city = '深圳', loading = false, hiddenLoaderParent = false } = {}) {
-  const state = { job, keyword, city, loading, signature: '工程师', empty: false, noCards: false, idleCalls: 0, polled: [], pagePath: '/web/chat/search' };
+function pageFixture({ job = '不限职位', keyword = '', city = '深圳', loading = false, hiddenLoaderParent = false, lastPage = 1 } = {}) {
+  const state = { job, keyword, city, loading, signature: '工程师', empty: false, noCards: false, idleCalls: 0, polled: [], pagePath: '/web/chat/search', currentPage: 1, lastPage, cardId: 'candidate-1' };
   class El {
-    constructor(textContent = '') { this.textContent = textContent; this.parentElement = null; this.style = { display: 'block', visibility: 'visible', opacity: '1' }; }
+    constructor(textContent = '') { this.textContent = textContent; this.parentElement = null; this.style = { display: 'block', visibility: 'visible', opacity: '1' }; this.classList = { contains: () => false }; }
     getBoundingClientRect() { return { width: 300, height: 300 }; }
     querySelector() { return null; }
     querySelectorAll() { return []; }
@@ -81,17 +81,43 @@ function pageFixture({ job = '不限职位', keyword = '', city = '深圳', load
   }
   const input = new El();
   Object.defineProperty(input, 'value', { get: () => state.keyword, set: value => { state.keyword = value; } });
-  const card = new El(); card.__vue__ = { $props: { geek: { geekCard: { encryptGeekId: 'candidate-1' } } } };
+  const card = new El();
+  const geekCard = {};
+  Object.defineProperty(geekCard, 'encryptGeekId', { get: () => state.cardId, set: (value) => { state.cardId = value; } });
+  card.__vue__ = { $props: { geek: { geekCard } } };
   card.querySelector = selector => selector === '.name-label' ? new El('张**') : selector === '.info-detail' ? new El(state.signature) : null;
   const loader = new El();
   if (hiddenLoaderParent) { loader.parentElement = new El(); loader.parentElement.style.display = 'none'; }
   const active = new El();
   Object.defineProperty(active, 'textContent', { get: () => state.job });
   active.querySelector = () => state.job === '不限职位' ? null : new El(state.job);
+  const pagerAnchor = (n) => {
+    const a = new El(String(n));
+    a.classList = { contains: (c) => c === 'selected' && state.currentPage === n };
+    a.click = () => { state.currentPage = n; state.onPageChange?.(); };
+    return a;
+  };
+  const nextAnchor = new El('');
+  nextAnchor.classList = { contains: (c) => c === 'disabled' && state.currentPage >= state.lastPage };
+  nextAnchor.click = () => {
+    if (state.currentPage >= state.lastPage) return;
+    state.currentPage += 1;
+    state.onPageChange?.();
+  };
+  const pager = {
+    querySelectorAll: (selector) => {
+      if (selector !== 'a') return [];
+      const anchors = [pagerAnchor(1)];
+      if (state.lastPage >= 2) anchors.push(pagerAnchor(2));
+      anchors.push(nextAnchor);
+      return anchors;
+    },
+    querySelector: (selector) => selector === 'a:last-child' ? nextAnchor : null,
+  };
   const doc = { readyState: 'complete',
     querySelector: selector => selector === '.search-input' ? input : selector === '.search-current-job' ? new El(state.job)
       : selector.includes('search_select_job') ? active : selector === '.geek-list-wrap, .card-list' ? new El() : selector === '.city-wrap .city' ? new El(state.city) : selector === '.empty-tips' && state.empty ? new El('暂无结果') : null,
-    querySelectorAll: selector => selector === '.geek-info-card' ? (state.noCards ? [] : [card]) : selector === '.toast-con.toast-loading' && state.loading ? [loader] : selector === '.search-job-list-C li[ka="search_select_job"] .job-name' ? [new El('资深动画师')] : selector === 'li[ka="search_select_job"]' ? [new El('不限职位')] : [],
+    querySelectorAll: selector => selector === '.geek-info-card' ? (state.noCards ? [] : [card]) : selector === '.toast-con.toast-loading' && state.loading ? [loader] : selector === '.search-job-list-C li[ka="search_select_job"] .job-name' ? [new El('资深动画师')] : selector === 'li[ka="search_select_job"]' ? [new El('不限职位')] : selector === '.options-pages' ? (state.lastPage > 1 ? [pager] : []) : [],
   };
   const window = { getComputedStyle: el => el.style };
   let tick = 0;
@@ -178,11 +204,11 @@ test('清空后仍有学历筛选时不能继续输出搜索结果', async () =>
   await assert.rejects(assertNormalSearchFiltersClear(frame), /清空筛选未生效/);
 });
 
-function emitResult(f, { path = 'geeks.json', keyword = '动捕精修', jobId = '', status = 200, code = 0, change = true, count = 1, candidateId = 'candidate-1' } = {}) {
-  const request = { frame: () => f.frame, url: () => 'https://www.zhipin.com/wapi/zpitem/web/boss/search/' + path + '?page=1&keywords=' + encodeURIComponent(keyword) + '&jobId=' + jobId };
+function emitResult(f, { path = 'geeks.json', keyword = '动捕精修', jobId = '', status = 200, code = 0, change = true, count = 1, candidateId = 'candidate-1', page = 1 } = {}) {
+  const request = { frame: () => f.frame, url: () => 'https://www.zhipin.com/wapi/zpitem/web/boss/search/' + path + '?page=' + page + '&keywords=' + encodeURIComponent(keyword) + '&jobId=' + jobId };
   f.handlers.get('request')(request);
   if (change) f.state.signature = '关键词结果动画师';
-  const response = { request: () => request, status: () => status, json: async () => ({ code, zpData: { page: 1, geeks: Array.from({ length: count }, (_v, i) => ({ geekCard: { encryptGeekId: count === 1 ? candidateId : candidateId + i } })) } }) };
+  const response = { request: () => request, status: () => status, json: async () => ({ code, zpData: { page, geeks: Array.from({ length: count }, (_v, i) => ({ geekCard: { encryptGeekId: count === 1 ? candidateId : candidateId + i } })) } }) };
   f.handlers.get('response')(response);
 }
 
@@ -364,4 +390,32 @@ test('快照采集必须在实际读取资料时核对本次响应的有序ID', 
   const f = pageFixture();
   await assert.rejects(captureSearchPoolSnapshot(f.frame, ['different-response-candidate']), /候选人ID|响应/);
   assert.equal(f.window.__bossCliSearchSnapshot, undefined);
+});
+
+test('search --page 2 逐页点击并校验第 2 页响应', async () => {
+  const f = pageFixture({ lastPage: 2 });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  f.state.onPageChange = () => {
+    f.state.cardId = 'candidate-2';
+    emitResult(f, { keyword: '动捕精修', page: 2, candidateId: 'candidate-2' });
+  };
+  const result = await runNormalSearch(
+    { keyword: '动捕精修', city: '', page: 2, structured: true },
+    async (callback) => callback(f.page),
+  );
+  assert.equal(result.meta.page, 2);
+  assert.equal(result.meta.pageSize, 1);
+  assert.equal(result.meta.hasMore, false);
+  assert.equal(result.meta.stopReason, 'end');
+  assert.equal(result.data.candidates[0].encryptGeekId, 'candidate-2');
+  assert.equal(result.data.candidates[0].index, 1);
+});
+
+test('search --page 超出平台分页范围时报错，不继续点击', async () => {
+  const f = pageFixture({ lastPage: 2 });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  await assert.rejects(
+    () => runNormalSearch({ keyword: '动捕精修', city: '', page: 3 }, async (callback) => callback(f.page)),
+    /超出平台分页范围/,
+  );
 });

@@ -13,7 +13,7 @@ export { runReload } from './reload.js';
 export { runFavorite } from './favorite.js';
 import { runRecommend } from './recommend.js';
 import { runPreview } from './preview.js';
-import { runRecommendGreet } from './greet.js';
+import { runRecommendGreet, runRecommendGreetBatch } from './greet.js';
 export { CHAT_LIST_TABS, parseChatListTab, };
 export async function implLogin() {
     return runLogin();
@@ -62,14 +62,17 @@ export async function implNormalSearch(opts = {}) {
 export async function implBossSearchSet(opts) {
     return runBossSearchSet(opts);
 }
-export async function implRecommend(jobKeyword) {
-    return runRecommend(jobKeyword);
+export async function implRecommend(jobKeyword, options = {}) {
+    return runRecommend(jobKeyword, options);
 }
 export async function implPreview(opts) {
     return runPreview(opts);
 }
 export async function implRecommendGreet(opts) {
     return runRecommendGreet(opts);
+}
+export async function implRecommendGreetBatch(opts) {
+    return runRecommendGreetBatch(opts);
 }
 export { implSetBaiduCredentials } from './baidu_credentials.js';
 //# sourceMappingURL=index.js.map
