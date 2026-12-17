@@ -391,13 +391,39 @@ export function formatCandidateListOutput(collected, opts = {}) {
 }
 export async function runGetCandidateList(opts = {}) {
     const mode = opts.mode ?? { kind: 'window' };
+    const startedAt = Date.now();
     try {
         return await withBossSessionPage(async (page) => {
             // 始终加载「全部」列表再在客户端按未读角标过滤：
             // Boss v10718+ 改版后「未读」筛选 tab 点击失效/筛出空列表，不能依赖平台过滤。
             await ensureChatListReady(page, 'all', opts.tab);
             const collected = await collectCandidateList(page, mode);
-            return formatCandidateListOutput(collected, opts);
+            const text = formatCandidateListOutput(collected, opts);
+            if (!opts.structured)
+                return text;
+            const unreadOnly = opts.unreadOnly === true;
+            const visible = unreadOnly
+                ? collected.items.filter((it) => it.unreadCount > 0)
+                : collected.items;
+            const data = {
+                kind: 'chat-list',
+                mode: mode.kind,
+                tab: opts.tab ?? null,
+                unreadOnly,
+                total: visible.length,
+                items: visible.map((it, index) => ({ ...it, index: index + 1 })),
+            };
+            const meta = {
+                fetchedAt: new Date(startedAt).toISOString(),
+                durationMs: Date.now() - startedAt,
+                mode: mode.kind,
+                tab: opts.tab ?? null,
+                unreadOnly,
+                stopReason: collected.stopReason,
+                hasMore: collected.hasMoreInScroller,
+                scannedRows: collected.items.length,
+            };
+            return { text, data, meta };
         });
     }
     catch (e) {

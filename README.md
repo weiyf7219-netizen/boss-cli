@@ -191,11 +191,11 @@ boss shutdown
 
 | 命令 | 行为与前提 |
 | --- | --- |
-| `boss list [--unread]` | 读取全部或未读聊天列表 |
+| `boss list [--unread] [--all|--limit <数量>] [--tab <分类>] [--json|--envelope]` | 读取全部或未读聊天列表；`--json/--envelope` 返回结构化列表 |
 | `boss chat <姓名> [--strict]` | 打开已有会话，默认包含匹配，`--strict` 精确匹配；输出摘要和当前已加载消息 |
 | `boss chat [姓名] --index <序号> [--unread] [--strict]` | 按聊天列表序号打开会话，提供姓名时同时校验姓名 |
-| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出，后三个为客户端筛选 |
-| `boss search [关键词] [筛选参数] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--page` 按平台分页前进，`--json`/`--envelope` 输出结构化数据 |
+| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出，后三个为客户端筛选；`--hide-viewed-14d` 与 `--unviewed` 同义（仅保留推荐卡片未标记「看过」的人） |
+| `boss search [关键词] [筛选参数] [--hide-viewed-14d] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--hide-viewed-14d` 使用平台「过滤近14天查看」筛选；`--page` 按平台分页前进（兼容页码分页与点击加载更多），`--json`/`--envelope` 输出结构化数据 |
 | `boss capabilities` | 输出机器可读的能力清单（筛选生效方式、分页、稳定 ID、退出码） |
 | `boss preview <姓名>` / `boss preview [姓名] --index <序号>` | 从当前推荐或搜索快照定位唯一候选人，预览在线简历并保存截图，消耗平台查看额度 |
 | `boss action resume` | 在当前候选人会话打开在线简历并保存截图，受平台权限与额度限制 |
@@ -209,14 +209,14 @@ boss shutdown
 `boss search` 默认仍输出纯文本。需要给 Agent / 脚本消费时：
 
 ```bash
-boss search "TypeScript" --city 深圳 --page 2 --json  # 第 2 页 + 结构化 data
+boss search "TypeScript" --city 深圳 --page 2 --json  # 第 2 页（加载更多模式为累计列表）+ 结构化 data
 boss search "TypeScript" --city 深圳 --envelope     # 输出 data + meta
 boss capabilities                                # 查能力清单，不访问平台
 ```
 
 - `data.candidates[].encryptGeekId` 是本轮稳定候选人 ID；列表序号每次重排，不能跨命令使用。
 - `meta.effective` 是实际发出的参数；`meta.queryEcho` 是页面实时回显，两者分开，避免“参数传了但没生效”被静默吞掉。
-- `--page` 从第 1 页逐页点击“下一页”，每页都校验请求 `page` 与候选人 ID 顺序；`meta.hasMore` 由平台分页控件判断。平台未提供总数，`meta.total` 仍为 `null`。
+- `--page` 从第 1 页逐页前进：页码分页点击“下一页”并按页替换列表；页面为“点击加载更多”时逐次点击并返回累计已加载候选人（列表序号对应当前累计列表）。每一步都校验请求 `page` 与候选人 ID 顺序；`meta.paginationMode` 标明实际模式，`meta.hasMore` 由当前平台分页控件判断。平台未提供总数，`meta.total` 仍为 `null`。
 - 退出码：`0` 成功、`1` 一般错误、`2` 登录失效、`3` 风控、`4` 权益/预算不足、`5` 参数或能力不支持。
 
 ### 发送消息与处理会话
@@ -262,9 +262,11 @@ boss capabilities                                # 查能力清单，不访问�
 boss recommend "硬件工程师" --all                 # 滚动到平台末页（最多 300 人）
 boss recommend "硬件工程师" --limit 50            # 加载并最多输出 50 人
 boss recommend "硬件工程师" --greetable --no-history  # 只保留可打招呼、无同事沟通的人
+boss recommend "硬件工程师" --hide-viewed-14d      # 仅保留推荐卡片未标记「看过」的人（同 --unviewed）
 ```
 
-- `--greetable` / `--unviewed` / `--no-history` 是客户端筛选；输出里的序号仍是平台列表原始序号，可直接给 `preview --index` / `greet --index` 使用。
+- `--greetable` / `--unviewed` / `--hide-viewed-14d` / `--no-history` 是客户端筛选；输出里的序号仍是平台列表原始序号，可直接给 `preview --index` / `greet --index` 使用。
+- `boss search --hide-viewed-14d` 对应平台「过滤近14天查看」筛选项，由平台服务端生效；页面没有该控件时直接报错，不静默忽略。
 - 输出继续按“常规推荐 / 打招呼产生的推荐”两组展示，不会合并来源。
 
 批量打招呼默认只出计划：

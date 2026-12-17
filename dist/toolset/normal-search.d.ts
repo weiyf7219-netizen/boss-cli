@@ -98,14 +98,17 @@ export declare function runKeywordSearch(page: Page, frame: Frame, keyword: stri
     frame: Frame;
     candidateIds: string[];
 }>;
+type SearchPaginationKind = 'numbered' | 'load-more' | 'none';
 /**
- * 从第 1 页逐页点到 targetPage。
- * 每一页都必须收到绑定关键词/岗位且 page 精确匹配的业务响应，并等 DOM 顺序一致。
+ * 从第 1 页逐页前进到 targetPage。
+ * - 页码分页：点击 .options-pages 下一页，DOM 替换为当前页，校验响应 page 与候选人 ID 顺序。
+ * - 加载更多：点击 .loadmore .click-class，DOM 追加，校验累计候选人 ID 顺序。
  */
-export declare function gotoSearchResultPage(page: Page, frame: Frame, expected: ExpectedSearchState, targetPage: number): Promise<{
+export declare function gotoSearchResultPage(page: Page, frame: Frame, expected: ExpectedSearchState, targetPage: number, initialCandidateIds?: string[]): Promise<{
     frame: Frame;
     candidateIds: string[];
     hasMore: boolean;
+    paginationMode: SearchPaginationKind;
 }>;
 export declare function readNormalSearchSelectedJobLabel(frame: Frame): Promise<string>;
 /**
@@ -206,6 +209,12 @@ export declare function selectNormalSearchJobHop(frame: Frame, label: string): P
  * 选项文案由平台下发，只接受完全匹配；选错时把平台当前可选项原样列出。
  */
 export declare function selectNormalSearchActive(frame: Frame, label: string): Promise<string>;
+/**
+ * 「过滤近14天查看」平台筛选项：页面有两个版本之一（顶部 chip 按钮 / 更多筛选里的 checkbox），
+ * 都用 ka="search_change_view_resume" 标记。只读取并与该元素交互，不按文案猜。
+ */
+export declare function readSelectedViewed14d(frame: Frame): Promise<boolean>;
+export declare function selectNormalSearchViewed14d(frame: Frame): Promise<boolean>;
 /**
  * 专业：点 `.major-input-ui` 弹出 `.major-dialog` 弹层（`v-transfer-dom`，挂在 body 上，
  * 但仍在同一个 iframe 文档里），在搜索框里打专业名 → 点联想项 → 点「确定」。
@@ -313,6 +322,8 @@ export type NormalSearchOptions = {
     jobHop?: string;
     /** 牛人活跃度，单选；传平台下拉里的完整文案（如「今日活跃」） */
     active?: string;
+    /** 平台「过滤近14天查看」 */
+    viewed14d?: boolean;
     /** 专业，可多选，最多 10 个 */
     majors?: string[];
     /** 结果页码，1-based；默认 1。翻页通过平台分页控件逐页前进。 */

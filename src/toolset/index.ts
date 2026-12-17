@@ -7,6 +7,7 @@ import {
   type ChatListTab,
   type ListCandidatesOptions,
   type ListFetchMode,
+  type ListResult,
 } from './list.js';
 import { runListOpenPositions } from './jd.js';
 import { runOpenCandidateChat, runOpenCandidateChatByIndex } from './chat.js';
@@ -49,13 +50,13 @@ export async function implLogin(): Promise<string> {
   return runLogin();
 }
 
-export async function implListCandidates(opts: ListCandidatesOptions = {}): Promise<string> {
+export async function implListCandidates(opts: ListCandidatesOptions = {}): Promise<ListResult> {
   return runGetCandidateList(opts);
 }
 
 export async function implListUnreadCandidates(
   opts: ListCandidatesOptions = {},
-): Promise<string> {
+): Promise<ListResult> {
   return runGetCandidateList({ ...opts, unreadOnly: true });
 }
 

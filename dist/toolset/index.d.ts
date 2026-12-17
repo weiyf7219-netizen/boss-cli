@@ -1,4 +1,4 @@
-import { CHAT_LIST_TABS, parseChatListTab, type ChatListTab, type ListCandidatesOptions, type ListFetchMode } from './list.js';
+import { CHAT_LIST_TABS, parseChatListTab, type ChatListTab, type ListCandidatesOptions, type ListFetchMode, type ListResult } from './list.js';
 import { type ChatPageAction } from './action.js';
 import { type NormalSearchOptions, type NormalSearchResult } from './normal-search.js';
 export { parseFilterLabels, normalizeFilterLabel, parseRangeArg, expTokenToIndex, degreeTokenToIndex, degreeSliderLabel, expSliderLabel, ageTokenToLabel, defaultSearchCityFromEnv, } from './normal-search.js';
@@ -11,8 +11,8 @@ export type { ChatPageAction };
 export type { DeepSearchGeekItem } from './deep-search.js';
 export { CHAT_LIST_TABS, parseChatListTab, type ChatListTab, type ListCandidatesOptions, type ListFetchMode, };
 export declare function implLogin(): Promise<string>;
-export declare function implListCandidates(opts?: ListCandidatesOptions): Promise<string>;
-export declare function implListUnreadCandidates(opts?: ListCandidatesOptions): Promise<string>;
+export declare function implListCandidates(opts?: ListCandidatesOptions): Promise<ListResult>;
+export declare function implListUnreadCandidates(opts?: ListCandidatesOptions): Promise<ListResult>;
 export declare function implOpenChat(candidateName: string, exact: boolean): Promise<string>;
 export declare function implOpenChatByIndex(params: {
     index: number;

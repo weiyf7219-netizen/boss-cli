@@ -92,3 +92,10 @@ test('greet-batch --execute --limit 才实际执行', async () => {
     options: { limit: 1, execute: true, includeViewed: false, jobKeyword: '后端' },
   });
 });
+
+
+test('recommend --hide-viewed-14d 映射为仅未看过（--unviewed）', async () => {
+  const f = fixture();
+  await f.run(['recommend', '硬件', '--hide-viewed-14d']);
+  assert.equal(f.calls[0].options.unviewed, true);
+});

@@ -1,4 +1,5 @@
 import type { Page } from 'puppeteer-core';
+import type { EnvelopeMeta } from '../contract/envelope.js';
 import {
   LIST_FILTER_GAP_MS,
   LIST_LAZY_LOAD_WAIT_MS,
@@ -27,6 +28,7 @@ export type ListCandidatesOptions = {
   unreadOnly?: boolean;
   mode?: ListFetchMode;
   tab?: ChatListTab;
+  structured?: boolean;
 };
 
 export type CandidateItem = {
@@ -45,6 +47,22 @@ export type CollectedCandidateList = {
   stopReason: ListCollectStopReason;
   hasMoreInScroller: boolean;
 };
+
+export type ListCommandData = {
+  kind: 'chat-list';
+  mode: ListFetchMode['kind'];
+  tab: ChatListTab | null;
+  unreadOnly: boolean;
+  total: number;
+  items: Array<CandidateItem & { index: number }>;
+};
+
+export type ListCommandResult = {
+  text: string;
+  data: ListCommandData;
+  meta: EnvelopeMeta;
+};
+export type ListResult = string | ListCommandResult;
 
 export function parseChatListTab(raw: string): ChatListTab | null {
   const trimmed = raw.trim();
@@ -500,8 +518,9 @@ export function formatCandidateListOutput(
 
 export async function runGetCandidateList(
   opts: ListCandidatesOptions = {},
-): Promise<string> {
+): Promise<ListResult> {
   const mode = opts.mode ?? { kind: 'window' };
+  const startedAt = Date.now();
 
   try {
     return await withBossSessionPage(async (page) => {
@@ -509,7 +528,32 @@ export async function runGetCandidateList(
       // Boss v10718+ 改版后「未读」筛选 tab 点击失效/筛出空列表，不能依赖平台过滤。
       await ensureChatListReady(page, 'all', opts.tab);
       const collected = await collectCandidateList(page, mode);
-      return formatCandidateListOutput(collected, opts);
+      const text = formatCandidateListOutput(collected, opts);
+      if (!opts.structured) return text;
+
+      const unreadOnly = opts.unreadOnly === true;
+      const visible = unreadOnly
+        ? collected.items.filter((it) => it.unreadCount > 0)
+        : collected.items;
+      const data: ListCommandData = {
+        kind: 'chat-list',
+        mode: mode.kind,
+        tab: opts.tab ?? null,
+        unreadOnly,
+        total: visible.length,
+        items: visible.map((it, index) => ({ ...it, index: index + 1 })),
+      };
+      const meta: EnvelopeMeta = {
+        fetchedAt: new Date(startedAt).toISOString(),
+        durationMs: Date.now() - startedAt,
+        mode: mode.kind,
+        tab: opts.tab ?? null,
+        unreadOnly,
+        stopReason: collected.stopReason as EnvelopeMeta['stopReason'],
+        hasMore: collected.hasMoreInScroller,
+        scannedRows: collected.items.length,
+      };
+      return { text, data, meta };
     });
   } catch (e) {
     if (e instanceof Error) {

@@ -67,8 +67,8 @@ test('tooltip浮层副本不应改变完整work和education语义资料', async 
 
 
 
-function pageFixture({ job = '不限职位', keyword = '', city = '深圳', loading = false, hiddenLoaderParent = false, lastPage = 1 } = {}) {
-  const state = { job, keyword, city, loading, signature: '工程师', empty: false, noCards: false, idleCalls: 0, polled: [], pagePath: '/web/chat/search', currentPage: 1, lastPage, cardId: 'candidate-1' };
+function pageFixture({ job = '不限职位', keyword = '', city = '深圳', loading = false, hiddenLoaderParent = false, lastPage = 1, loadMore = false, loadMoreAvailable = true, ambiguous = false } = {}) {
+  const state = { job, keyword, city, loading, signature: '工程师', empty: false, noCards: false, idleCalls: 0, polled: [], pagePath: '/web/chat/search', currentPage: 1, lastPage, cardId: 'candidate-1', loadMore, loadMoreAvailable, ambiguous, loadMoreClickCount: 0, extraCardIds: [] };
   class El {
     constructor(textContent = '') { this.textContent = textContent; this.parentElement = null; this.style = { display: 'block', visibility: 'visible', opacity: '1' }; this.classList = { contains: () => false }; }
     getBoundingClientRect() { return { width: 300, height: 300 }; }
@@ -86,6 +86,19 @@ function pageFixture({ job = '不限职位', keyword = '', city = '深圳', load
   Object.defineProperty(geekCard, 'encryptGeekId', { get: () => state.cardId, set: (value) => { state.cardId = value; } });
   card.__vue__ = { $props: { geek: { geekCard } } };
   card.querySelector = selector => selector === '.name-label' ? new El('张**') : selector === '.info-detail' ? new El(state.signature) : null;
+  const extraCards = new Map();
+  const extraCard = id => {
+    if (!extraCards.has(id)) {
+      const c = new El();
+      const extraGeekCard = {};
+      Object.defineProperty(extraGeekCard, 'encryptGeekId', { get: () => id });
+      c.__vue__ = { $props: { geek: { geekCard: extraGeekCard } } };
+      c.querySelector = selector => selector === '.name-label' ? new El('张**') : selector === '.info-detail' ? new El(state.signature) : null;
+      extraCards.set(id, c);
+    }
+    return extraCards.get(id);
+  };
+  const cards = () => state.noCards ? [] : [card, ...state.extraCardIds.map(extraCard)];
   const loader = new El();
   if (hiddenLoaderParent) { loader.parentElement = new El(); loader.parentElement.style.display = 'none'; }
   const active = new El();
@@ -114,10 +127,19 @@ function pageFixture({ job = '不限职位', keyword = '', city = '深圳', load
     },
     querySelector: (selector) => selector === 'a:last-child' ? nextAnchor : null,
   };
+  const loadMoreButton = new El('点击加载更多');
+  loadMoreButton.classList = { contains: (c) => c === 'disabled' && !state.loadMoreAvailable };
+  loadMoreButton.click = () => {
+    if (!state.loadMoreAvailable) return;
+    state.loadMoreClickCount += 1;
+    state.onLoadMore?.();
+  };
+  const loadMoreWrap = { querySelector: selector => selector === '.click-class' ? loadMoreButton : null };
   const doc = { readyState: 'complete',
     querySelector: selector => selector === '.search-input' ? input : selector === '.search-current-job' ? new El(state.job)
-      : selector.includes('search_select_job') ? active : selector === '.geek-list-wrap, .card-list' ? new El() : selector === '.city-wrap .city' ? new El(state.city) : selector === '.empty-tips' && state.empty ? new El('暂无结果') : null,
-    querySelectorAll: selector => selector === '.geek-info-card' ? (state.noCards ? [] : [card]) : selector === '.toast-con.toast-loading' && state.loading ? [loader] : selector === '.search-job-list-C li[ka="search_select_job"] .job-name' ? [new El('资深动画师')] : selector === 'li[ka="search_select_job"]' ? [new El('不限职位')] : selector === '.options-pages' ? (state.lastPage > 1 ? [pager] : []) : [],
+      : selector.includes('search_select_job') ? active : selector === '.geek-list-wrap, .card-list' ? new El() : selector === '.city-wrap .city' ? new El(state.city) : selector === '.empty-tips' && state.empty ? new El('暂无结果')
+        : selector === '.loadmore' && state.loadMore ? loadMoreWrap : selector === '.loadmore .click-class' && state.loadMore ? loadMoreButton : null,
+    querySelectorAll: selector => selector === '.geek-info-card' ? cards() : selector === '.toast-con.toast-loading' && state.loading ? [loader] : selector === '.search-job-list-C li[ka="search_select_job"] .job-name' ? [new El('资深动画师')] : selector === 'li[ka="search_select_job"]' ? [new El('不限职位')] : selector === '.options-pages' ? ((state.lastPage > 1 || state.ambiguous) ? [pager] : []) : [],
   };
   const window = { getComputedStyle: el => el.style };
   let tick = 0;
@@ -417,5 +439,88 @@ test('search --page 超出平台分页范围时报错，不继续点击', async 
   await assert.rejects(
     () => runNormalSearch({ keyword: '动捕精修', city: '', page: 3 }, async (callback) => callback(f.page)),
     /超出平台分页范围/,
+  );
+});
+
+test('search --page 1 在加载更多模式下由加载更多按钮判断 hasMore', async () => {
+  const f = pageFixture({ loadMore: true });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  const result = await runNormalSearch(
+    { keyword: '动捕精修', city: '', structured: true },
+    async (callback) => callback(f.page),
+  );
+  assert.equal(result.meta.paginationMode, 'load-more');
+  assert.equal(result.meta.hasMore, true);
+  assert.equal(result.meta.stopReason, 'limit');
+});
+
+test('search --page 2 支持点击加载更多并按累计ID校验', async () => {
+  const f = pageFixture({ loadMore: true });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  f.state.onLoadMore = () => {
+    f.state.extraCardIds.push('candidate-2');
+    emitResult(f, { keyword: '动捕精修', page: 2, candidateId: 'candidate-2' });
+  };
+  const result = await runNormalSearch(
+    { keyword: '动捕精修', city: '', page: 2, structured: true },
+    async (callback) => callback(f.page),
+  );
+  assert.equal(result.meta.paginationMode, 'load-more');
+  assert.equal(result.meta.page, 2);
+  assert.equal(result.meta.pageSize, 2);
+  assert.equal(result.meta.hasMore, true);
+  assert.equal(result.meta.stopReason, 'limit');
+  assert.deepEqual(Array.from(result.data.candidates, c => c.encryptGeekId), ['candidate-1', 'candidate-2']);
+  assert.deepEqual(Array.from(result.data.candidates, c => c.index), [1, 2]);
+  assert.equal(f.state.loadMoreClickCount, 1);
+  assert.match(result.text, /累计 2 人/);
+});
+
+test('search --page 3 在加载更多模式下逐次点击并累计候选人', async () => {
+  const f = pageFixture({ loadMore: true });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  f.state.onLoadMore = () => {
+    const nextPage = f.state.loadMoreClickCount + 1;
+    const id = 'candidate-' + nextPage;
+    f.state.extraCardIds.push(id);
+    emitResult(f, { keyword: '动捕精修', page: nextPage, candidateId: id });
+  };
+  const result = await runNormalSearch(
+    { keyword: '动捕精修', city: '', page: 3, structured: true },
+    async (callback) => callback(f.page),
+  );
+  assert.equal(result.meta.page, 3);
+  assert.equal(result.meta.pageSize, 3);
+  assert.deepEqual(Array.from(result.data.candidates, c => c.encryptGeekId), ['candidate-1', 'candidate-2', 'candidate-3']);
+  assert.equal(f.state.loadMoreClickCount, 2);
+});
+
+test('加载更多按钮不可用时读取下一页直接报错', async () => {
+  const f = pageFixture({ loadMore: true, loadMoreAvailable: false });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  await assert.rejects(
+    () => runNormalSearch({ keyword: '动捕精修', city: '', page: 2 }, async (callback) => callback(f.page)),
+    /第 2 页不可用；平台没有更多可加载结果/,
+  );
+});
+
+test('同时存在页码分页和加载更多时拒绝翻页', async () => {
+  const f = pageFixture({ lastPage: 2, loadMore: true, ambiguous: true });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  await assert.rejects(
+    () => runNormalSearch({ keyword: '动捕精修', city: '', page: 2 }, async (callback) => callback(f.page)),
+    /同时存在页码分页和点击加载更多/,
+  );
+});
+
+test('加载更多返回已加载过的候选人ID时报错', async () => {
+  const f = pageFixture({ loadMore: true });
+  f.state.onEnter = () => emitResult(f, { keyword: '动捕精修' });
+  f.state.onLoadMore = () => {
+    emitResult(f, { keyword: '动捕精修', page: 2, candidateId: 'candidate-1' });
+  };
+  await assert.rejects(
+    () => runNormalSearch({ keyword: '动捕精修', city: '', page: 2 }, async (callback) => callback(f.page)),
+    /包含已加载候选人ID/,
   );
 });

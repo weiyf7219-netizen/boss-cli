@@ -142,3 +142,10 @@ test('search --active 传递牛人活跃度', async () => {
   await f.run(['search', 'FPGA', '--active', '今日活跃']);
   assert.equal(f.calls[0].active, '今日活跃');
 });
+
+
+test('search --hide-viewed-14d 传递平台过滤近14天查看', async () => {
+  const f = fixture(() => structuredResult);
+  await f.run(['search', 'FPGA', '--hide-viewed-14d']);
+  assert.equal(f.calls[0].viewed14d, true);
+});

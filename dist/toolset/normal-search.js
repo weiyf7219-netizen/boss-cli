@@ -384,28 +384,43 @@ export async function runKeywordSearch(page, frame, keyword, expected) {
         page.off('response', responded);
     }
 }
-/** 读取搜索 iframe 内平台分页控件的当前页 / 末页 / 下一页是否可用 */
+/** 读取搜索 iframe 内平台分页控件：页码分页（.options-pages）或点击加载更多（.loadmore） */
 async function readSearchPagination(frame) {
     return (await frame.evaluate(`(() => {
     const roots = Array.from(document.querySelectorAll('.options-pages'));
     const root = roots.find((el) => Array.from(el.querySelectorAll('a')).some((a) => /^\\d+$/.test((a.textContent || '').trim())));
-    if (!root) return { current: null, last: null, nextDisabled: true };
-    const links = Array.from(root.querySelectorAll('a'));
-    const numbers = links.map((a) => (a.textContent || '').trim()).filter((t) => /^\\d+$/.test(t)).map(Number);
-    const selected = links.find((a) => a.classList.contains('selected'));
-    const next = links[links.length - 1];
-    return {
-      current: selected ? Number((selected.textContent || '').trim()) : null,
-      last: numbers.length > 0 ? Math.max(...numbers) : null,
-      nextDisabled: !next || next.classList.contains('disabled'),
-    };
+    const loadMore = document.querySelector('.loadmore');
+    const loadMoreButton = loadMore ? loadMore.querySelector('.click-class') : null;
+    const loadMoreText = loadMoreButton ? (loadMoreButton.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+    const loadMoreAvailable = !!loadMoreButton && loadMoreText === '点击加载更多' && !loadMoreButton.classList?.contains('disabled');
+    if (root && loadMore) {
+      return { mode: 'ambiguous', current: null, last: null, nextDisabled: true, loadMoreAvailable };
+    }
+    if (root) {
+      const links = Array.from(root.querySelectorAll('a'));
+      const numbers = links.map((a) => (a.textContent || '').trim()).filter((t) => /^\\d+$/.test(t)).map(Number);
+      const selected = links.find((a) => a.classList.contains('selected'));
+      const next = links[links.length - 1];
+      return {
+        mode: 'numbered',
+        current: selected ? Number((selected.textContent || '').trim()) : null,
+        last: numbers.length > 0 ? Math.max(...numbers) : null,
+        nextDisabled: !next || next.classList.contains('disabled'),
+        loadMoreAvailable: false,
+      };
+    }
+    if (loadMore) {
+      return { mode: 'load-more', current: null, last: null, nextDisabled: !loadMoreAvailable, loadMoreAvailable };
+    }
+    return { mode: 'none', current: null, last: null, nextDisabled: true, loadMoreAvailable: false };
   })()`));
 }
 /**
- * 从第 1 页逐页点到 targetPage。
- * 每一页都必须收到绑定关键词/岗位且 page 精确匹配的业务响应，并等 DOM 顺序一致。
+ * 从第 1 页逐页前进到 targetPage。
+ * - 页码分页：点击 .options-pages 下一页，DOM 替换为当前页，校验响应 page 与候选人 ID 顺序。
+ * - 加载更多：点击 .loadmore .click-class，DOM 追加，校验累计候选人 ID 顺序。
  */
-export async function gotoSearchResultPage(page, frame, expected, targetPage) {
+export async function gotoSearchResultPage(page, frame, expected, targetPage, initialCandidateIds = []) {
     if (!Number.isInteger(targetPage) || targetPage < 1) {
         throw new Error(`页码必须是大于等于 1 的整数，收到 ${targetPage}。`);
     }
@@ -413,18 +428,37 @@ export async function gotoSearchResultPage(page, frame, expected, targetPage) {
     const jobId = resolveSearchJobId(page, expected);
     let currentFrame = frame;
     let currentPage = 1;
-    let candidateIds = [];
+    let candidateIds = [...initialCandidateIds];
+    const initialState = await readSearchPagination(frame);
+    if (initialState.mode === 'ambiguous') {
+        throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定翻页方式，停止翻页。');
+    }
+    if (initialState.mode === 'none') {
+        throw new Error(`当前搜索页没有可用的分页控件；无法读取第 ${targetPage} 页。`);
+    }
+    const paginationMode = initialState.mode;
     while (currentPage < targetPage) {
         const nextPage = currentPage + 1;
         const state = await readSearchPagination(currentFrame);
-        if (state.last === null) {
-            throw new Error(`当前搜索页没有可用的分页控件；无法读取第 ${targetPage} 页。`);
+        if (state.mode === 'ambiguous') {
+            throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定翻页方式，停止翻页。');
         }
-        if (targetPage > state.last) {
-            throw new Error(`目标页 ${targetPage} 超出平台分页范围（共 ${state.last} 页）。`);
+        if (state.mode !== paginationMode) {
+            throw new Error(`搜索分页模式在翻页过程中发生变化（${paginationMode} → ${state.mode}）；停止翻页。`);
         }
-        if (state.nextDisabled || currentPage >= state.last) {
-            throw new Error(`第 ${nextPage} 页不可用；停止翻页。`);
+        if (paginationMode === 'numbered') {
+            if (state.last === null) {
+                throw new Error(`当前搜索页没有可用的分页控件；无法读取第 ${targetPage} 页。`);
+            }
+            if (targetPage > state.last) {
+                throw new Error(`目标页 ${targetPage} 超出平台分页范围（共 ${state.last} 页）。`);
+            }
+            if (state.nextDisabled || currentPage >= state.last) {
+                throw new Error(`第 ${nextPage} 页不可用；停止翻页。`);
+            }
+        }
+        else if (!state.loadMoreAvailable) {
+            throw new Error(`第 ${nextPage} 页不可用；平台没有更多可加载结果。`);
         }
         const pending = new Set();
         let resolveResult;
@@ -444,36 +478,61 @@ export async function gotoSearchResultPage(page, frame, expected, targetPage) {
         page.on('response', responded);
         const timeout = setTimeout(() => rejectResult(new Error(`没有等到第 ${nextPage} 页的结果响应；停止翻页。`)), SEARCH_FRAME_READY_TIMEOUT_MS);
         try {
-            const clicked = await currentFrame.evaluate(`(() => {
-        const roots = Array.from(document.querySelectorAll('.options-pages'));
-        const root = roots.find((el) => Array.from(el.querySelectorAll('a')).some((a) => /^\\d+$/.test((a.textContent || '').trim())));
-        if (!root) return 'missing';
-        const next = root.querySelector('a:last-child');
-        if (!next) return 'missing';
-        if (next.classList.contains('disabled')) return 'disabled';
-        next.click();
-        return 'clicked';
-      })()`);
+            const clicked = paginationMode === 'numbered'
+                ? await currentFrame.evaluate(`(() => {
+            const roots = Array.from(document.querySelectorAll('.options-pages'));
+            const root = roots.find((el) => Array.from(el.querySelectorAll('a')).some((a) => /^\\d+$/.test((a.textContent || '').trim())));
+            if (!root) return 'missing';
+            const next = root.querySelector('a:last-child');
+            if (!next) return 'missing';
+            if (next.classList.contains('disabled')) return 'disabled';
+            next.click();
+            return 'clicked';
+          })()`)
+                : await currentFrame.evaluate(`(() => {
+            const button = document.querySelector('.loadmore .click-class');
+            if (!button) return 'missing';
+            const text = (button.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (text !== '点击加载更多' || button.classList.contains('disabled')) return 'disabled';
+            button.click();
+            return 'clicked';
+          })()`);
             if (clicked !== 'clicked') {
-                throw new Error(clicked === 'disabled'
-                    ? `第 ${nextPage} 页不可用；停止翻页。`
-                    : '未找到分页下一页入口；停止翻页。');
+                throw new Error(paginationMode === 'numbered'
+                    ? (clicked === 'disabled'
+                        ? `第 ${nextPage} 页不可用；停止翻页。`
+                        : '未找到分页下一页入口；停止翻页。')
+                    : (clicked === 'disabled'
+                        ? `第 ${nextPage} 页不可用；平台没有更多可加载结果。`
+                        : '未找到“点击加载更多”入口；停止翻页。'));
             }
             const response = await result;
             if (response.status() < 200 || response.status() >= 300) {
                 throw new Error(`第 ${nextPage} 页结果 HTTP ${response.status()}；停止翻页。`);
             }
             const payload = await response.json();
-            if (payload?.code !== 0 || !Array.isArray(payload?.zpData?.geeks) || Number(payload.zpData.page) !== nextPage) {
+            const responsePage = Number(payload?.zpData?.page);
+            if (payload?.code !== 0 || !Array.isArray(payload?.zpData?.geeks) || responsePage !== nextPage) {
                 throw new Error(`第 ${nextPage} 页结果业务状态或数据结构异常（code=${payload?.code}）；停止翻页。`);
             }
             const ids = payload.zpData.geeks.map((geek) => geek?.geekCard?.encryptGeekId);
             if (ids.some((id) => typeof id !== 'string' || !id.trim()) || new Set(ids).size !== ids.length) {
                 throw new Error(`第 ${nextPage} 页结果缺少唯一候选人ID；停止翻页。`);
             }
-            await waitForSearchIdsApplied(page, ids);
+            let nextCandidateIds;
+            if (paginationMode === 'numbered') {
+                nextCandidateIds = ids;
+            }
+            else {
+                const seen = new Set(candidateIds);
+                if (ids.some((id) => seen.has(id))) {
+                    throw new Error(`第 ${nextPage} 页结果包含已加载候选人ID；停止翻页。`);
+                }
+                nextCandidateIds = [...candidateIds, ...ids];
+            }
+            await waitForSearchIdsApplied(page, nextCandidateIds);
             currentFrame = await settleNormalSearchFrame(page, { ...expected, keyword }, 'results');
-            candidateIds = ids;
+            candidateIds = nextCandidateIds;
             currentPage = nextPage;
             if (currentPage < targetPage)
                 await sleepRandom(800, 1500);
@@ -485,8 +544,10 @@ export async function gotoSearchResultPage(page, frame, expected, targetPage) {
         }
     }
     const finalState = await readSearchPagination(currentFrame);
-    const hasMore = finalState.last !== null ? currentPage < finalState.last : false;
-    return { frame: currentFrame, candidateIds, hasMore };
+    const hasMore = paginationMode === 'load-more'
+        ? finalState.mode === 'load-more' && finalState.loadMoreAvailable
+        : finalState.last !== null ? currentPage < finalState.last : false;
+    return { frame: currentFrame, candidateIds, hasMore, paginationMode };
 }
 async function readNormalSearchKeyword(frame) {
     return (await frame.evaluate(`(() => document.querySelector(".search-input")?.value?.trim() ?? "")()`));
@@ -1184,11 +1245,11 @@ async function readOtherFilters(frame) {
  * 已经全是默认态就跳过——少一次无谓点击就少一分自动化特征。
  */
 export async function assertNormalSearchFiltersClear(frame) {
-    const [degree, exp, age, schools, others] = await Promise.all([
-        readSelectedDegree(frame), readSelectedExp(frame), readSelectedAge(frame), readSelectedSchools(frame), readOtherFilters(frame),
+    const [degree, exp, age, schools, others, viewed14d] = await Promise.all([
+        readSelectedDegree(frame), readSelectedExp(frame), readSelectedAge(frame), readSelectedSchools(frame), readOtherFilters(frame), readSelectedViewed14d(frame),
     ]);
-    if (degree || exp || age || schools.length > 0 || others.length > 0) {
-        throw new Error(`清空筛选未生效：${[degree, exp, age, ...schools, ...others].filter(Boolean).join('｜')}；停止搜索。`);
+    if (degree || exp || age || schools.length > 0 || others.length > 0 || viewed14d) {
+        throw new Error(`清空筛选未生效：${[degree, exp, age, ...schools, ...others, viewed14d ? '过滤近14天查看' : ''].filter(Boolean).join('｜')}；停止搜索。`);
     }
 }
 export async function resetNormalSearchFilters(frame, page) {
@@ -1196,7 +1257,8 @@ export async function resetNormalSearchFilters(frame, page) {
         (await readSelectedExp(frame)) !== '' ||
         (await readSelectedAge(frame)) !== '' ||
         (await readSelectedSchools(frame)).length > 0 ||
-        (await readOtherFilters(frame)).length > 0;
+        (await readOtherFilters(frame)).length > 0 ||
+        (await readSelectedViewed14d(frame));
     if (!dirty) {
         return false;
     }
@@ -1217,6 +1279,9 @@ export async function resetNormalSearchFilters(frame, page) {
         return !el || (el.textContent ?? "").replace(/\\s+/g, "").trim() === "不限";
       };
       const schoolOk = Array.from(document.querySelectorAll(".school-ui input.checkbox-input")).every((el) => !el.checked);
+      const viewEl = document.querySelector('[ka="search_change_view_resume"]');
+      const viewInput = viewEl && (viewEl.matches && viewEl.matches('input[type="checkbox"]') ? viewEl : viewEl.querySelector && viewEl.querySelector('input[type="checkbox"]'));
+      const viewOk = !viewEl || (viewInput ? !viewInput.checked : !/(?:^|\\s)(?:active|is-checked|checked)(?:$|\\s)/.test(String(viewEl.className || '')));
       // 自定义区间也要回到默认，否则下一轮会在上一轮的滑块位置上继续拖。
       const sliderDefault = (sel, stops) => {
         const el = document.querySelector(sel + " .ui-slider input[type=hidden]");
@@ -1229,7 +1294,7 @@ export async function resetNormalSearchFilters(frame, page) {
       return isDefault(".degree-ui .degree-item.active")
         && isDefault(".exp-list-ui .exp-item.active")
         && isDefault(".age-list-ui .age-item.active")
-        && schoolOk && sliderOk && ageOk;
+        && schoolOk && sliderOk && ageOk && viewOk;
     })()`, { timeout: FILTER_PANEL_TIMEOUT_MS, polling: 100 });
     await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
     return true;
@@ -1374,6 +1439,51 @@ export async function selectNormalSearchActive(frame, label) {
     }
     await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
     return picked.label ?? target;
+}
+/**
+ * 「过滤近14天查看」平台筛选项：页面有两个版本之一（顶部 chip 按钮 / 更多筛选里的 checkbox），
+ * 都用 ka="search_change_view_resume" 标记。只读取并与该元素交互，不按文案猜。
+ */
+export async function readSelectedViewed14d(frame) {
+    return (await frame.evaluate(`(() => {
+    const el = document.querySelector('[ka="search_change_view_resume"]');
+    if (!el) return false;
+    const input = el.matches && el.matches('input[type="checkbox"]')
+      ? el
+      : el.querySelector && el.querySelector('input[type="checkbox"]');
+    if (input && typeof input.checked === 'boolean') return input.checked;
+    const attr = (name) => (el.getAttribute ? el.getAttribute(name) : null);
+    if (attr('aria-checked') === 'true' || attr('aria-pressed') === 'true') return true;
+    const activeClass = (node) => /(?:^|\\s)(?:active|is-checked|checked)(?:$|\\s)/.test(String(node && node.className || ''));
+    if (activeClass(el)) return true;
+    return !!(el.querySelectorAll && Array.from(el.querySelectorAll('*')).some(activeClass));
+  })()`));
+}
+export async function selectNormalSearchViewed14d(frame) {
+    if (await readSelectedViewed14d(frame))
+        return true;
+    const clicked = (await frame.evaluate(`(() => {
+    const el = document.querySelector('[ka="search_change_view_resume"]');
+    if (!el) return { ok: false, reason: "no_root" };
+    const input = el.matches && el.matches('input[type="checkbox"]')
+      ? el
+      : (el.querySelector && el.querySelector('input[type="checkbox"]'));
+    const target = input || el;
+    if (target.scrollIntoView) target.scrollIntoView({ block: "center", inline: "nearest" });
+    target.click();
+    return { ok: true };
+  })()`));
+    if (!clicked.ok) {
+        throw new Error('未找到「过滤近14天查看」筛选项（ka=search_change_view_resume）。');
+    }
+    for (let i = 0; i < 30; i++) {
+        if (await readSelectedViewed14d(frame)) {
+            await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+            return true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('「过滤近14天查看」点击后未生效；停止搜索。');
 }
 /**
  * 专业：点 `.major-input-ui` 弹出 `.major-dialog` 弹层（`v-transfer-dom`，挂在 body 上，
@@ -1762,11 +1872,14 @@ export async function captureSearchPoolSnapshot(frame, expectedCandidateIds, exp
 }
 function renderNormalSearchCandidates(candidates, meta) {
     const titleKeyword = meta.keyword ? `关键词：${meta.keyword}` : '关键词：默认/热门词';
+    const loadMorePage = meta.page && meta.page > 1 && meta.paginationMode === 'load-more';
     // 生效的筛选条件要回显：否则「怎么只有 3 个人」得靠猜是不是自己上次设的条件还挂着。
     // meta 里的每一项都来自**页面实时状态**，不是入参——打入参的话粘在平台上的旧条件不会显示。
     const conds = [
         meta.job ? `当前岗位：${meta.job}` : '',
-        meta.page && meta.page > 1 ? `第 ${meta.page} 页` : '',
+        meta.page && meta.page > 1
+            ? (meta.paginationMode === 'load-more' ? `已加载到第 ${meta.page} 页` : `第 ${meta.page} 页`)
+            : '',
         meta.city ? `城市：${meta.city}` : '',
         meta.degree ? `学历：${meta.degree}` : '',
         (meta.schools ?? []).length > 0 ? `院校：${(meta.schools ?? []).join('+')}` : '',
@@ -1776,7 +1889,7 @@ function renderNormalSearchCandidates(candidates, meta) {
     ].filter(Boolean);
     const lines = [
         `常规搜索结果（${titleKeyword}${conds.length > 0 ? `；${conds.join('；')}` : ''}）`,
-        `${meta.page && meta.page > 1 ? '本页' : '共'} ${candidates.length} 人`,
+        `${loadMorePage ? '累计' : meta.page && meta.page > 1 ? '本页' : '共'} ${candidates.length} 人`,
     ];
     if (candidates.length === 0) {
         return lines.join('\n');
@@ -2218,6 +2331,7 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
     const status = (opts.status ?? []).map((s) => s.trim()).filter(Boolean);
     const jobHop = (opts.jobHop ?? '').trim();
     const active = (opts.active ?? '').trim();
+    const viewed14d = opts.viewed14d === true;
     const majors = (opts.majors ?? []).map((s) => s.trim()).filter(Boolean);
     const targetPage = Number(opts.page ?? 1);
     if (!Number.isInteger(targetPage) || targetPage < 1) {
@@ -2316,6 +2430,9 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
             if (active) {
                 await selectNormalSearchActive(frame, active);
             }
+            if (viewed14d) {
+                await selectNormalSearchViewed14d(frame);
+            }
             if (majors.length > 0) {
                 await selectNormalSearchMajors(frame, majors);
             }
@@ -2323,18 +2440,26 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
             frame = await settleNormalSearchFrame(page, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, 'results');
             let candidateIds = result.candidateIds;
             let hasMore = false;
+            let paginationMode = 'none';
             if (targetPage > 1) {
-                const paged = await gotoSearchResultPage(page, frame, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, targetPage);
+                const paged = await gotoSearchResultPage(page, frame, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, targetPage, result.candidateIds);
                 frame = paged.frame;
                 candidateIds = paged.candidateIds;
                 hasMore = paged.hasMore;
+                paginationMode = paged.paginationMode;
             }
             else {
                 const pagination = await readSearchPagination(frame);
-                hasMore = pagination.last !== null ? pagination.last > 1 : false;
+                if (pagination.mode === 'ambiguous') {
+                    throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定分页方式。');
+                }
+                paginationMode = pagination.mode;
+                hasMore = paginationMode === 'load-more'
+                    ? pagination.loadMoreAvailable
+                    : paginationMode === 'numbered' ? (pagination.last !== null ? pagination.last > 1 : false) : false;
             }
             // 回显一律读页面实时状态，不打入参——见 readSelectedDegree 的注释。
-            const [currentKeyword, currentJob, currentCity, currentDegree, currentSchools, currentExp, currentAge, others,] = await Promise.all([
+            const [currentKeyword, currentJob, currentCity, currentDegree, currentSchools, currentExp, currentAge, others, currentViewed14d,] = await Promise.all([
                 readNormalSearchKeyword(frame),
                 readCurrentSearchJob(frame),
                 readSelectedCity(frame),
@@ -2343,6 +2468,7 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                 readSelectedExp(frame),
                 readSelectedAge(frame),
                 readOtherFilters(frame),
+                readSelectedViewed14d(frame),
             ]);
             if (currentJob !== expectedJob || (kw && currentKeyword !== kw) || (city && currentCity !== city)) {
                 throw new Error('读取结果时搜索条件已变化；未创建搜索快照。');
@@ -2350,6 +2476,7 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
             if (!isBossChatSearchUrl(page.url()) || await getSearchFrame(page) !== frame)
                 throw new Error('读取结果时页面或搜索 frame 已变化；未创建搜索快照。');
             const candidates = await captureSearchPoolSnapshot(frame, candidateIds, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) });
+            const displayOthers = currentViewed14d ? [...others, '过滤近14天查看'] : others;
             const text = renderNormalSearchCandidates(candidates, {
                 keyword: currentKeyword || kw,
                 job: currentJob,
@@ -2358,8 +2485,8 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                 schools: currentSchools,
                 exp: currentExp,
                 age: currentAge,
-                ...(targetPage > 1 ? { page: targetPage } : {}),
-                others,
+                ...(targetPage > 1 ? { page: targetPage, paginationMode } : {}),
+                others: displayOthers,
             });
             if (!opts.structured)
                 return text;
@@ -2377,6 +2504,7 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                 status,
                 jobHop,
                 active,
+                viewed14d,
                 majors,
             };
             const applied = [];
@@ -2406,6 +2534,8 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                 applied.push('job-hop');
             if (active)
                 applied.push('active');
+            if (viewed14d)
+                applied.push('viewed-14d');
             if (majors.length > 0)
                 applied.push('major');
             if (targetPage > 1)
@@ -2422,7 +2552,7 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                         schools: currentSchools,
                         exp: currentExp,
                         age: currentAge,
-                        others,
+                        others: displayOthers,
                     },
                     candidates: candidates.map((candidate, index) => ({
                         ...candidate,
@@ -2451,15 +2581,20 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                         schools: currentSchools,
                         exp: currentExp,
                         age: currentAge,
-                        others,
+                        others: displayOthers,
                     },
                     queryEchoSource: 'platform',
+                    paginationMode,
                     applied,
                     ignored: [],
                     stopReason: hasMore ? 'limit' : 'end',
-                    note: hasMore
-                        ? `page：已到第 ${targetPage} 页，平台仍有后续页`
-                        : 'single-page/末页：当前页之后平台没有更多页',
+                    note: paginationMode === 'load-more'
+                        ? (hasMore
+                            ? `page：已加载到第 ${targetPage} 页，累计 ${candidates.length} 人，平台仍有更多（点击加载更多）`
+                            : `已加载到第 ${targetPage} 页，累计 ${candidates.length} 人；平台没有更多可加载结果`)
+                        : hasMore
+                            ? `page：已到第 ${targetPage} 页，平台仍有后续页`
+                            : 'single-page/末页：当前页之后平台没有更多页',
                 },
             };
         });

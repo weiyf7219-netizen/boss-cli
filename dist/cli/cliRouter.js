@@ -126,7 +126,7 @@ function printHelp() {
       不接受参数；登录/验证页须先人工处理，不会自动刷新或重做招聘操作
   boss login
       打开可见登录页后立即返回，不等待或确认登录成功；请在浏览器中完成人工登录和验证
-  boss list [--unread] [--all | --limit <数量>] [--tab <全部|新招呼|沟通中|已约面>]
+  boss list [--unread] [--all | --limit <数量>] [--tab <全部|新招呼|沟通中|已约面>] [--json|--envelope]
       读取聊天列表候选人；默认读取「全部」顶部分类首屏窗口，--unread 仅显示未读（角标>0）
       --all 向下滚动并等待懒加载读完当前分类全部会话；--limit <数量> 最多读取指定人数（与 --all 互斥）
       --tab <全部|新招呼|沟通中|已约面> 切换沟通页顶部分类后再读取；不传时若存在顶部分类栏则切回「全部」
@@ -152,16 +152,17 @@ function printHelp() {
       读取当前职位列表（含开放/待开放/已关闭状态）；只读job_v2列表frame，统计有职位但无卡片时会报错
   boss jd <name>
       读取指定职位 JD，缓存到 ~/.boss-cli/jd/ 下的 .md；命中已有缓存时直接返回，不访问职位页
-  boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--no-history]
+  boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
       进入推荐页并读取推荐列表；带岗位关键字时先在岗位下拉中模糊匹配并切换
       --all  滚动加载到平台末页（最多 300 人）；--limit 同时作为加载目标和输出上限
       --greetable / --unviewed / --no-history  客户端筛选：仅可打招呼 / 仅未看过 / 仅无同事沟通
+      --hide-viewed-14d / --hide-viewed  同 --unviewed：仅保留推荐卡片平台未标记「看过」的人
       输出仍按“常规推荐 / 打招呼产生的推荐”两组展示；序号是平台列表原始序号
   boss search [关键词] [--job <岗位>] [--city <城市>] [--school <院校要求>]
               [--degree <学历>|--degree-range <下限-上限>]
               [--exp <经验要求>|--exp-range <下限-上限>]
               [--age <年龄要求>|--age-range <下限-上限>]
-              [--status <求职状态>] [--job-hop <跳槽频率>] [--active <活跃度>] [--major <专业>] [--page <页码>]
+              [--status <求职状态>] [--job-hop <跳槽频率>] [--active <活跃度>] [--hide-viewed-14d] [--major <专业>] [--page <页码>]
       点击侧栏进入「搜索」页，不用goto重载；提供关键词才执行查询并输出经验证的结果
       无关键词仅进入表单并清旧快照，不应用岗位/筛选参数、不复用页面旧结果
       有关键词时先检查并清除旧筛选，再按参数重设；无残留不重复点击清空
@@ -187,12 +188,14 @@ function printHelp() {
       --active  牛人活跃度，单选；传平台下拉里的完整文案（如「今日活跃」）；
                 选错会列出平台当前可选值，不会替你猜
       --major   专业，可多选用逗号分隔，最多 10 个；只认完全匹配（如「计算机科学与技术」）
-      --page    结果页码，1-based（默认 1）；从第 1 页逐页点击“下一页”，
-                每页都要求请求 page 精确匹配且候选人ID顺序与 DOM 一致；超出平台页数会直接报错
+      --hide-viewed-14d  平台「过滤近14天查看」筛选项；无该控件时直接报错，不静默忽略
+      --page    结果页码，1-based（默认 1）；兼容页码分页与“点击加载更多”
+                页码分页逐页点击“下一页”；加载更多逐次点击并累计已加载候选人
+                每一步都要求请求 page 精确匹配且候选人ID顺序与 DOM 一致；无可加载页时直接报错
       生效的筛选条件会回显在结果标题里，读的是页面实时状态而不是你传的参数
       --json / --envelope：机器可读输出；--envelope 额外输出 meta
         （effective / queryEcho / applied / ignored / stopReason），默认输出不变
-      稳定候选人 ID 见 --json 的 candidates[].encryptGeekId；列表序号每次重排，不能跨命令使用，且只对应当前页
+      稳定候选人 ID 见 --json 的 candidates[].encryptGeekId；列表序号每次重排，不能跨命令使用，且只对应当前已加载列表
       最终验证当前可见搜索iframe及预期条件；geeks响应须匹配关键词/岗位、HTTP2xx且code0，候选人ID顺序与DOM一致后才创建快照
       隐藏/最小化时非动画DOM条件用100ms轮询；不改变用户窗口状态
   boss preview <姓名> 或 boss preview [姓名] --index <序号>
@@ -462,7 +465,7 @@ export async function executeCommand(argv) {
     }
     if (cmd === 'list') {
         const { rest, flags, opts } = parseOpts(tail);
-        const usage = '❌ 用法: list [--unread] [--all | --limit <数量>] [--tab <全部|新招呼|沟通中|已约面>]';
+        const usage = '❌ 用法: list [--unread] [--all | --limit <数量>] [--tab <全部|新招呼|沟通中|已约面>] [--json|--envelope]';
         if (rest.length > 0) {
             die(usage);
         }
@@ -472,7 +475,7 @@ export async function executeCommand(argv) {
         if (flags.has('tab')) {
             die(`❌ list --tab 需要提供分类名称（${CHAT_LIST_TABS.join(' / ')}）。\n${usage}`);
         }
-        const allowedFlags = new Set(['unread', 'all']);
+        const allowedFlags = new Set(['unread', 'all', 'json', 'envelope']);
         const badFlags = Array.from(flags).filter((f) => !allowedFlags.has(f));
         if (badFlags.length > 0) {
             die(`❌ list 不支持参数: --${badFlags.join(', --')}\n${usage}`);
@@ -499,6 +502,8 @@ export async function executeCommand(argv) {
             }
             listOpts.mode = { kind: 'limit', limit: limitNum };
         }
+        if (flags.has('json') || flags.has('envelope'))
+            listOpts.structured = true;
         if (Object.hasOwn(opts, 'tab')) {
             const tab = parseChatListTab(opts.tab);
             if (!tab) {
@@ -611,8 +616,8 @@ export async function executeCommand(argv) {
     }
     if (cmd === 'search') {
         const { rest, opts, flags } = parseOpts(tail);
-        const usage = '❌ 用法: search [关键词] [--job <岗位关键字>] [--city <城市>] [--degree <学历>|--degree-range <下限-上限>] [--school <院校要求,逗号分隔>] [--exp <经验要求>|--exp-range <下限-上限>] [--age <年龄要求>|--age-range <下限-上限>] [--status <求职状态,逗号分隔>] [--job-hop <跳槽频率>] [--active <牛人活跃度>] [--major <专业,逗号分隔>] [--page <页码>] [--json|--envelope]';
-        const badFlags = Array.from(flags).filter((f) => f !== 'json' && f !== 'envelope');
+        const usage = '❌ 用法: search [关键词] [--job <岗位关键字>] [--city <城市>] [--degree <学历>|--degree-range <下限-上限>] [--school <院校要求,逗号分隔>] [--exp <经验要求>|--exp-range <下限-上限>] [--age <年龄要求>|--age-range <下限-上限>] [--status <求职状态,逗号分隔>] [--job-hop <跳槽频率>] [--active <牛人活跃度>] [--hide-viewed-14d] [--major <专业,逗号分隔>] [--page <页码>] [--json|--envelope]';
+        const badFlags = Array.from(flags).filter((f) => f !== 'json' && f !== 'envelope' && f !== 'hide-viewed-14d');
         if (badFlags.length > 0) {
             die(usage);
         }
@@ -660,6 +665,7 @@ export async function executeCommand(argv) {
             status: parseFilterLabels(opts.status),
             jobHop: opts['job-hop']?.trim() || undefined,
             active: opts.active?.trim() || undefined,
+            viewed14d: flags.has('hide-viewed-14d'),
             majors: parseFilterLabels(opts.major),
             page,
             structured: flags.has('envelope') || flags.has('json'),
@@ -729,11 +735,11 @@ export async function executeCommand(argv) {
     }
     if (cmd === 'recommend') {
         const { rest, opts, flags } = parseOpts(tail);
-        const usage = '❌ 用法: recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--no-history]';
+        const usage = '❌ 用法: recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]';
         if (rest[0] === 'preview') {
             die('❌ 请改用: boss preview <姓名>（已不再使用 recommend preview）');
         }
-        const allowedFlags = new Set(['all', 'greetable', 'unviewed', 'no-history']);
+        const allowedFlags = new Set(['all', 'greetable', 'unviewed', 'hide-viewed-14d', 'hide-viewed', 'no-history']);
         const badFlags = Array.from(flags).filter((flag) => !allowedFlags.has(flag));
         if (badFlags.length > 0)
             die(usage);
@@ -754,7 +760,7 @@ export async function executeCommand(argv) {
             all: flags.has('all'),
             ...(limit !== undefined ? { limit } : {}),
             greetable: flags.has('greetable'),
-            unviewed: flags.has('unviewed'),
+            unviewed: flags.has('unviewed') || flags.has('hide-viewed-14d') || flags.has('hide-viewed'),
             noHistory: flags.has('no-history'),
         });
     }
@@ -856,7 +862,8 @@ function printCommandResult(result, argv) {
         return;
     }
     if (hasSwitch(argv, 'envelope')) {
-        console.log(JSON.stringify(buildEnvelope('search', result.data, result.meta, cliVersionSafe()), null, 2));
+        const action = normalizeSubcommand(argv[0] ?? '') === 'list' ? 'list' : 'search';
+        console.log(JSON.stringify(buildEnvelope(action, result.data, result.meta, cliVersionSafe()), null, 2));
         return;
     }
     if (hasSwitch(argv, 'json')) {
