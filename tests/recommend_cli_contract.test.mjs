@@ -59,6 +59,12 @@ test('recommend --all/--limit/筛选参数正确传递，且保留原始语义',
   });
 });
 
+test('recommend --limit 不设 300 人上限', async () => {
+  const f = fixture();
+  await f.run(['recommend', '硬件', '--limit', '301']);
+  assert.equal(f.calls[0].options.limit, 301);
+});
+
 test('recommend --limit 非法值在访问浏览器前拒绝', async () => {
   const f = fixture();
   await f.run(['recommend', '--limit', '0']);

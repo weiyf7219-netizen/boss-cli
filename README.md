@@ -264,7 +264,7 @@ boss capabilities                                # 查能力清单，不访问�
 推荐列表默认只读当前已加载的一屏。需要更多人时：
 
 ```bash
-boss recommend "硬件工程师" --all                 # 滚动到平台末页（最多 300 人）
+boss recommend "硬件工程师" --all                 # 滚动到平台末页（不设人数上限）
 boss recommend "硬件工程师" --limit 50            # 加载并最多输出 50 人
 boss recommend "硬件工程师" --degree "本科及以上" --exp "3年及以上" --age "40岁及以下" --active "本月活跃" --hide-viewed-14d  # 配置推荐页平台筛选
 boss recommend "硬件工程师" --greetable --no-history  # 只保留可打招呼、无同事沟通的人（客户端）

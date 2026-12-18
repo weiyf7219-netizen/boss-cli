@@ -8,8 +8,6 @@ const BOSS_CHAT_RECOMMEND_URL = 'https://www.zhipin.com/web/chat/recommend';
 const sessionGreetProducedGeekIds = new Set();
 const RECOMMEND_CARD_ROOT_SELECTOR = '.candidate-card-wrap:not(.anonymous-geek-guide-card)';
 const RECOMMEND_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
-/** --all 的硬上限：避免列表无限加载把一次只读命令拖死 */
-const RECOMMEND_SCROLL_MAX_CARDS = 300;
 const RECOMMEND_SCROLL_TIMEOUT_MS = 90_000;
 const RECOMMEND_SCROLL_SETTLE_MS = { min: 800, max: 1500 };
 const RECOMMEND_DEGREE_LABELS = [
@@ -723,9 +721,6 @@ export async function loadAllRecommendCards(frame, targetCount) {
         const state = await readRecommendScrollState(frame);
         if (state.error) {
             throw new Error('推荐列表加载出错；停止滚动。');
-        }
-        if (state.count > RECOMMEND_SCROLL_MAX_CARDS) {
-            throw new Error(`推荐列表超过 ${RECOMMEND_SCROLL_MAX_CARDS} 人仍未到末页；请用 --limit 限定范围。`);
         }
         if (state.finished) {
             return state.count;

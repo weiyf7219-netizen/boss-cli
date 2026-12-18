@@ -215,7 +215,7 @@ function printHelp(): void {
       读取指定职位 JD，缓存到 ~/.boss-cli/jd/ 下的 .md；命中已有缓存时直接返回，不访问职位页
   boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
       进入推荐页并读取推荐列表；带岗位关键字时先在岗位下拉中模糊匹配并切换
-      --all  滚动加载到平台末页（最多 300 人）；--limit 同时作为加载目标和输出上限
+      --all  滚动加载到平台末页（不设人数上限）；--limit 同时作为加载目标和输出上限
       --degree / --exp / --age / --active  平台筛选：学历 / 经验 / 年龄 / 活跃度（会打开并提交推荐页「筛选」面板）
       --greetable / --unviewed / --no-history  客户端筛选：仅可打招呼 / 仅未看过 / 仅无同事沟通
       --hide-viewed-14d / --hide-viewed  平台筛选「近期没有看过=近14天没有」＋客户端仅未看过
@@ -937,8 +937,8 @@ export async function executeCommand(
     if (opts.limit !== undefined) {
       const raw = opts.limit.trim();
       const value = Number(raw);
-      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1 || value > 300) {
-        die(`❌ recommend --limit 必须是 1-300 的整数，当前值: ${opts.limit || '空'}`);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1) {
+        die(`❌ recommend --limit 必须是正整数，当前值: ${opts.limit || '空'}`);
       }
       limit = value;
     }
