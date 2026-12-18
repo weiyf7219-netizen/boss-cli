@@ -24,7 +24,30 @@ export type RecommendListOptions = {
     unviewed?: boolean;
     /** 只保留没有同事沟通记录的人 */
     noHistory?: boolean;
+    /** 平台筛选：学历（如 本科及以上 / 本科,硕士 / 不限） */
+    degree?: string;
+    /** 平台筛选：经验（如 3年及以上 / 3-5年 / 不限） */
+    exp?: string;
+    /** 平台筛选：年龄（如 40岁及以下 / 20-35 / 不限） */
+    age?: string;
+    /** 平台筛选：活跃度（如 本月活跃 / 近30日活跃） */
+    active?: string;
+    /** 平台筛选：近期没有看过=近14天没有（--hide-viewed-14d） */
+    viewed14d?: boolean;
 };
+export type RecommendFilterSelection = {
+    degree: string[];
+    experience: string[];
+    age: [number, number] | null;
+    active: string | null;
+    viewed14d: boolean;
+    hasAny: boolean;
+};
+export declare function normalizeRecommendDegreeFilter(raw?: string): string[];
+export declare function normalizeRecommendExperienceFilter(raw?: string): string[];
+export declare function normalizeRecommendAgeFilter(raw?: string): [number, number] | null;
+export declare function normalizeRecommendActiveFilter(raw?: string): string | null;
+export declare function buildRecommendFilterSelection(options: RecommendListOptions): RecommendFilterSelection;
 export type CandidateListSource = 'recommend' | 'favorites';
 export type CandidateListSelection = {
     source: CandidateListSource;

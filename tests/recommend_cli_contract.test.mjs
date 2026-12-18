@@ -94,8 +94,30 @@ test('greet-batch --execute --limit 才实际执行', async () => {
 });
 
 
-test('recommend --hide-viewed-14d 映射为仅未看过（--unviewed）', async () => {
+test('recommend --hide-viewed-14d 映射为仅未看过（--unviewed）并启用平台筛选', async () => {
   const f = fixture();
   await f.run(['recommend', '硬件', '--hide-viewed-14d']);
   assert.equal(f.calls[0].options.unviewed, true);
+  assert.equal(f.calls[0].options.viewed14d, true);
+});
+
+test('recommend 平台筛选参数（学历/经验/年龄/活跃度）原样传递', async () => {
+  const f = fixture();
+  await f.run([
+    'recommend', '硬件',
+    '--degree', '本科及以上',
+    '--exp', '3年及以上',
+    '--age', '40岁及以下',
+    '--active', '近30日活跃',
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls[0].options)), {
+    all: false,
+    greetable: false,
+    unviewed: false,
+    noHistory: false,
+    degree: '本科及以上',
+    exp: '3年及以上',
+    age: '40岁及以下',
+    active: '近30日活跃',
+  });
 });

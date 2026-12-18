@@ -12,6 +12,362 @@ const RECOMMEND_SNAPSHOT_MAX_AGE_MS = 15 * 60 * 1000;
 const RECOMMEND_SCROLL_MAX_CARDS = 300;
 const RECOMMEND_SCROLL_TIMEOUT_MS = 90_000;
 const RECOMMEND_SCROLL_SETTLE_MS = { min: 800, max: 1500 };
+const RECOMMEND_DEGREE_LABELS = [
+    '初中及以下', '中专/中技', '高中', '大专', '本科', '硕士', '博士',
+];
+const RECOMMEND_EXPERIENCE_LABELS = [
+    '在校/应届', '26年毕业', '27年毕业', '27年后毕业',
+    '1年以内', '1-3年', '3-5年', '5-10年', '10年以上',
+];
+const RECOMMEND_EXPERIENCE_RANGES = [
+    { label: '1年以内', min: 0, max: 1 },
+    { label: '1-3年', min: 1, max: 3 },
+    { label: '3-5年', min: 3, max: 5 },
+    { label: '5-10年', min: 5, max: 10 },
+    { label: '10年以上', min: 10, max: Number.POSITIVE_INFINITY },
+];
+const RECOMMEND_ACTIVE_LABELS = ['刚刚活跃', '今日活跃', '3日内活跃', '本周活跃', '本月活跃'];
+const RECOMMEND_AGE_MIN = 16;
+const RECOMMEND_AGE_UNLIMITED = 61;
+const RECOMMEND_DEGREE_AT_LEAST = {
+    '大专及以上': ['大专', '本科', '硕士', '博士'],
+    '大专以上': ['大专', '本科', '硕士', '博士'],
+    '本科及以上': ['本科', '硕士', '博士'],
+    '本科以上': ['本科', '硕士', '博士'],
+    '硕士及以上': ['硕士', '博士'],
+    '硕士以上': ['硕士', '博士'],
+    '博士及以上': ['博士'],
+    '博士以上': ['博士'],
+};
+const RECOMMEND_ACTIVE_ALIASES = {
+    '近30日活跃': '本月活跃',
+    '近30天活跃': '本月活跃',
+    '30日内活跃': '本月活跃',
+    '近一个月活跃': '本月活跃',
+    '近一个月内活跃': '本月活跃',
+    '近7日活跃': '本周活跃',
+    '近一周活跃': '本周活跃',
+    '近3日活跃': '3日内活跃',
+    '近3天活跃': '3日内活跃',
+    '今日': '今日活跃',
+    '刚刚': '刚刚活跃',
+};
+function splitRecommendFilterTokens(raw) {
+    return String(raw ?? '')
+        .split(/[,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+export function normalizeRecommendDegreeFilter(raw) {
+    const tokens = splitRecommendFilterTokens(raw);
+    if (tokens.length === 0)
+        return [];
+    const out = [];
+    for (const token of tokens) {
+        if (token === '不限' || RECOMMEND_DEGREE_LABELS.includes(token)) {
+            out.push(token);
+            continue;
+        }
+        const expanded = RECOMMEND_DEGREE_AT_LEAST[token];
+        if (!expanded) {
+            throw new Error(`BOSS 推荐学历筛选不支持「${token}」。可选：不限｜${RECOMMEND_DEGREE_LABELS.join('｜')}（也支持 大专及以上 / 本科及以上 / 硕士及以上）`);
+        }
+        out.push(...expanded);
+    }
+    const unique = [...new Set(out)];
+    return unique.includes('不限') && unique.length > 1 ? unique.filter((v) => v !== '不限') : unique;
+}
+export function normalizeRecommendExperienceFilter(raw) {
+    const tokens = splitRecommendFilterTokens(raw);
+    if (tokens.length === 0)
+        return [];
+    const out = [];
+    for (const token of tokens) {
+        if (token === '不限' || RECOMMEND_EXPERIENCE_LABELS.includes(token)) {
+            out.push(token);
+            continue;
+        }
+        if (token === '应届' || token === '在校') {
+            out.push('在校/应届');
+            continue;
+        }
+        const atLeast = token.match(/^(\d+)\s*年?\s*(?:及以上|以上|\+)$/);
+        if (atLeast) {
+            const years = Number(atLeast[1]);
+            const picked = RECOMMEND_EXPERIENCE_RANGES.filter((r) => r.min >= years).map((r) => r.label);
+            if (!picked.length) {
+                throw new Error(`BOSS 推荐经验筛选不支持「${token}」。可选：不限｜${RECOMMEND_EXPERIENCE_LABELS.join('｜')}`);
+            }
+            out.push(...picked);
+            continue;
+        }
+        const atMost = token.match(/^(\d+)\s*年?\s*(?:及以下|以下|以内)$/);
+        if (atMost) {
+            const years = Number(atMost[1]);
+            const picked = RECOMMEND_EXPERIENCE_RANGES.filter((r) => r.max <= years).map((r) => r.label);
+            if (!picked.length) {
+                throw new Error(`BOSS 推荐经验筛选不支持「${token}」。可选：不限｜${RECOMMEND_EXPERIENCE_LABELS.join('｜')}`);
+            }
+            out.push(...picked);
+            continue;
+        }
+        throw new Error(`BOSS 推荐经验筛选不支持「${token}」。可选：不限｜${RECOMMEND_EXPERIENCE_LABELS.join('｜')}（也支持 3年及以上 / 3年以下）`);
+    }
+    const unique = [...new Set(out)];
+    return unique.includes('不限') && unique.length > 1 ? unique.filter((v) => v !== '不限') : unique;
+}
+export function normalizeRecommendAgeFilter(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return null;
+    if (token === '不限')
+        return [RECOMMEND_AGE_MIN, RECOMMEND_AGE_UNLIMITED];
+    const range = token.match(/^(\d{2})\s*岁?\s*[-－~～至到]\s*(\d{2})\s*岁?$/);
+    const atMost = token.match(/^(\d{2})\s*岁?\s*(?:及以下|以下|以内)$/);
+    const atLeast = token.match(/^(\d{2})\s*岁?\s*(?:及以上|以上|\+)$/);
+    let min;
+    let max;
+    if (range) {
+        min = Number(range[1]);
+        max = Number(range[2]);
+    }
+    else if (atMost) {
+        min = RECOMMEND_AGE_MIN;
+        max = Number(atMost[1]);
+    }
+    else if (atLeast) {
+        min = Number(atLeast[1]);
+        max = RECOMMEND_AGE_UNLIMITED;
+    }
+    else if (/^\d{2}$/.test(token)) {
+        min = RECOMMEND_AGE_MIN;
+        max = Number(token);
+    }
+    else {
+        throw new Error(`BOSS 推荐年龄筛选不支持「${token}」。示例：40岁及以下 / 20-35 / 40岁以上 / 不限`);
+    }
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min < RECOMMEND_AGE_MIN || max > RECOMMEND_AGE_UNLIMITED || min > max) {
+        throw new Error(`BOSS 推荐年龄筛选范围无效：「${token}」（允许 ${RECOMMEND_AGE_MIN}-${RECOMMEND_AGE_UNLIMITED}，其中 ${RECOMMEND_AGE_UNLIMITED} 表示不限）`);
+    }
+    return [min, max];
+}
+export function normalizeRecommendActiveFilter(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return null;
+    const normalized = RECOMMEND_ACTIVE_ALIASES[token] ?? token;
+    if (normalized === '不限' || RECOMMEND_ACTIVE_LABELS.includes(normalized)) {
+        return normalized;
+    }
+    throw new Error(`BOSS 推荐活跃度筛选不支持「${token}」。可选：不限｜${RECOMMEND_ACTIVE_LABELS.join('｜')}（也支持 近30日活跃→本月活跃）`);
+}
+export function buildRecommendFilterSelection(options) {
+    const degree = normalizeRecommendDegreeFilter(options.degree);
+    const experience = normalizeRecommendExperienceFilter(options.exp);
+    const age = normalizeRecommendAgeFilter(options.age);
+    const active = normalizeRecommendActiveFilter(options.active);
+    const viewed14d = Boolean(options.viewed14d);
+    return {
+        degree,
+        experience,
+        age,
+        active,
+        viewed14d,
+        hasAny: degree.length > 0 || experience.length > 0 || age !== null || active !== null || viewed14d,
+    };
+}
+function recommendFilterNotes(selection) {
+    const notes = [];
+    if (selection.degree.length)
+        notes.push(`学历=${selection.degree.join('/')}`);
+    if (selection.experience.length)
+        notes.push(`经验=${selection.experience.join('/')}`);
+    if (selection.age)
+        notes.push(`年龄=${selection.age[0]}-${selection.age[1] === RECOMMEND_AGE_UNLIMITED ? '不限' : selection.age[1]}`);
+    if (selection.active)
+        notes.push(`活跃度=${selection.active}`);
+    if (selection.viewed14d)
+        notes.push('近期没有看过=近14天没有');
+    return notes;
+}
+async function readRecommendOptionState(frame, itemName) {
+    return (await frame.evaluate(`(() => {
+    const norm = (v) => (v ?? '').replace(/\\s+/g, ' ').trim();
+    const panel = document.querySelector('.filter-panel');
+    if (!panel) throw new Error('BOSS 推荐筛选面板未打开');
+    const item = Array.from(panel.querySelectorAll('.filter-item'))
+      .find((it) => norm(it.querySelector('.name')?.textContent || '') === ${JSON.stringify(itemName)});
+    if (!item) throw new Error(${JSON.stringify(`未找到 BOSS 推荐筛选项「${itemName}」`)});
+    return Array.from(item.querySelectorAll('.options .option.active, .default.option.active'))
+      .map((el) => norm(el.textContent || ''));
+  })()`));
+}
+async function clickRecommendOption(frame, itemName, optionText) {
+    const result = (await frame.evaluate(`(() => {
+    const norm = (v) => (v ?? '').replace(/\\s+/g, ' ').trim();
+    const panel = document.querySelector('.filter-panel');
+    if (!panel) return { ok: false, reason: 'no_panel' };
+    const item = Array.from(panel.querySelectorAll('.filter-item'))
+      .find((it) => norm(it.querySelector('.name')?.textContent || '') === ${JSON.stringify(itemName)});
+    if (!item) return { ok: false, reason: 'no_item' };
+    const options = Array.from(item.querySelectorAll('.options .option, .default.option'));
+    const target = options.find((el) => norm(el.textContent || '') === ${JSON.stringify(optionText)});
+    if (!(target instanceof HTMLElement)) {
+      return { ok: false, reason: 'no_option', options: options.map((el) => norm(el.textContent || '')) };
+    }
+    const active = target.classList.contains('active');
+    if (!active) {
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+      target.click();
+    }
+    return { ok: true, wasActive: active };
+  })()`));
+    if (!result.ok) {
+        if (result.reason === 'no_option') {
+            throw new Error(`BOSS 推荐筛选「${itemName}」没有「${optionText}」这一项。可选：${(result.options ?? []).join('｜')}`);
+        }
+        throw new Error(`未找到 BOSS 推荐筛选项「${itemName}」`);
+    }
+    return Boolean(result.wasActive);
+}
+async function selectRecommendOptions(frame, itemName, desired) {
+    const wanted = [...new Set(desired)];
+    if (wanted.length === 0)
+        return;
+    const selectable = wanted.filter((v) => v !== '不限');
+    if (selectable.length === 0)
+        return;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        const active = await readRecommendOptionState(frame, itemName);
+        const missing = selectable.filter((v) => !active.includes(v));
+        if (missing.length === 0)
+            return;
+        for (const optionText of missing) {
+            const wasActive = await clickRecommendOption(frame, itemName, optionText);
+            if (!wasActive)
+                await sleepRandom(240, 420);
+        }
+    }
+    const finalActive = await readRecommendOptionState(frame, itemName);
+    const missing = selectable.filter((v) => !finalActive.includes(v));
+    if (missing.length > 0) {
+        throw new Error(`BOSS 推荐筛选「${itemName}」未生效：缺少 ${missing.join('、')}（当前：${finalActive.join('、') || '无'}）`);
+    }
+}
+async function setRecommendAgeRange(frame, range) {
+    const set = (await frame.evaluate(`(() => {
+    const slider = document.querySelector('.filter-panel .filter-item.age .vue-slider');
+    const vm = slider?.__vue__;
+    if (!vm || typeof vm.setValue !== 'function') return { ok: false };
+    vm.setValue(${JSON.stringify(range)});
+    return { ok: true };
+  })()`));
+    if (!set.ok)
+        throw new Error('未找到 BOSS 推荐年龄滑块');
+    for (let i = 0; i < 20; i += 1) {
+        const got = (await frame.evaluate(`(() => {
+      const slider = document.querySelector('.filter-panel .filter-item.age .vue-slider');
+      return slider?.__vue__?.$props?.value ?? null;
+    })()`));
+        if (Array.isArray(got) && got[0] === range[0] && got[1] === range[1])
+            return;
+        await sleepRandom(100, 160);
+    }
+    throw new Error(`BOSS 推荐年龄筛选未生效（期望 ${range[0]}-${range[1]}）`);
+}
+async function openRecommendFilterPanel(frame) {
+    await frame.evaluate(`(() => {
+    const isVisible = (el) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    if (isVisible(document.querySelector('.filter-panel'))) return true;
+    const trigger = document.querySelector('.recommend-filter .filter-label-wrap')
+      || document.querySelector('.recommend-filter');
+    if (!(trigger instanceof HTMLElement)) throw new Error('未找到 BOSS 推荐筛选入口（.recommend-filter）');
+    trigger.scrollIntoView({ block: 'center' });
+    trigger.click();
+    return true;
+  })()`);
+    await frame.waitForFunction(`(() => {
+      const p = document.querySelector('.filter-panel');
+      if (!(p instanceof HTMLElement)) return false;
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    })()`, { timeout: 15_000, polling: 150 });
+    await sleepRandom(250, 400);
+    const promptVisible = (await frame.evaluate(`(() => {
+    const p = document.querySelector('.filter-panel .recover-last-change-params');
+    if (!(p instanceof HTMLElement)) return false;
+    const r = p.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  })()`));
+    if (promptVisible) {
+        const cancelled = (await frame.evaluate(`(() => {
+      const p = document.querySelector('.filter-panel .recover-last-change-params');
+      const c = p?.querySelector('.cancel');
+      if (!(c instanceof HTMLElement)) return false;
+      c.click();
+      return true;
+    })()`));
+        if (!cancelled)
+            throw new Error('未找到「是否应用上次的筛选条件」的取消按钮');
+        await frame.waitForFunction(`(() => {
+        const p = document.querySelector('.filter-panel .recover-last-change-params');
+        if (!(p instanceof HTMLElement)) return true;
+        const r = p.getBoundingClientRect();
+        return r.width <= 0 || r.height <= 0;
+      })()`, { timeout: 5_000, polling: 100 }).catch(() => { });
+        await sleepRandom(180, 260);
+    }
+    const cleared = (await frame.evaluate(`(() => {
+    const panel = document.querySelector('.filter-panel');
+    if (!panel) return false;
+    const buttons = Array.from(panel.querySelectorAll('.btn.btn-outline.default'));
+    const btn = buttons.find((el) => (el.textContent || '').replace(/\\s+/g, '').trim() === '清除');
+    if (!(btn instanceof HTMLElement)) return false;
+    btn.click();
+    return true;
+  })()`));
+    if (!cleared)
+        throw new Error('未找到 BOSS 推荐筛选面板的「清除」按钮');
+    await sleepRandom(300, 450);
+}
+async function applyRecommendFilters(frame, selection) {
+    if (!selection.hasAny)
+        return;
+    await openRecommendFilterPanel(frame);
+    if (selection.age)
+        await setRecommendAgeRange(frame, selection.age);
+    if (selection.degree.length)
+        await selectRecommendOptions(frame, '学历要求', selection.degree);
+    if (selection.experience.length)
+        await selectRecommendOptions(frame, '经验要求', selection.experience);
+    if (selection.active)
+        await selectRecommendOptions(frame, '活跃度[单选]', [selection.active]);
+    if (selection.viewed14d)
+        await selectRecommendOptions(frame, '近期没有看过', ['近14天没有']);
+    const confirmed = (await frame.evaluate(`(() => {
+    const panel = document.querySelector('.filter-panel');
+    if (!panel) return false;
+    const buttons = Array.from(panel.querySelectorAll('.btn'));
+    const btn = buttons.find((el) => (el.textContent || '').replace(/\\s+/g, '').trim() === '确定');
+    if (!(btn instanceof HTMLElement)) return false;
+    btn.click();
+    return true;
+  })()`));
+    if (!confirmed)
+        throw new Error('未找到 BOSS 推荐筛选面板的「确定」按钮');
+    await frame.waitForFunction(`(() => {
+      const p = document.querySelector('.filter-panel');
+      if (!(p instanceof HTMLElement)) return true;
+      const r = p.getBoundingClientRect();
+      return r.width <= 0 || r.height <= 0;
+    })()`, { timeout: 10_000, polling: 100 });
+    await sleepRandom(800, 1100);
+    await ensureRecommendFrameReady(frame);
+}
 const CANDIDATE_LISTS = {
     recommend: {
         label: '推荐', command: 'recommend', path: '/web/chat/recommend',
@@ -663,17 +1019,21 @@ export async function openCandidateListResumeDetail(frame, target, index, source
     return selected;
 }
 export async function runRecommend(jobKeyword, options = {}) {
+    const filterSelection = buildRecommendFilterSelection(options);
     try {
         return await withBossSessionPage(async (page) => {
             const frame = await ensureInRecommendPage(page);
             const selectedJob = await selectRecommendJob(frame, (jobKeyword ?? '').trim());
+            if (filterSelection.hasAny) {
+                await applyRecommendFilters(frame, filterSelection);
+            }
             if (options.all || options.limit !== undefined) {
                 await loadAllRecommendCards(frame, options.limit);
             }
             const all = await readRecommendList(frame);
             const candidates = filterRecommendCandidates(all, options);
             const title = selectedJob ? `当前岗位：${selectedJob}` : '当前岗位：默认';
-            const filtered = options.greetable || options.unviewed || options.noHistory;
+            const filtered = options.greetable || options.unviewed || options.noHistory || filterSelection.hasAny;
             if (!options.all && options.limit === undefined && !filtered) {
                 return [title, '', renderRecommendList(candidates)].join('\n');
             }
@@ -688,6 +1048,7 @@ export async function runRecommend(jobKeyword, options = {}) {
                 notes.push('仅未看过');
             if (options.noHistory)
                 notes.push('仅无同事沟通');
+            notes.push(...recommendFilterNotes(filterSelection));
             const summary = filtered ? `筛选后：${candidates.length}/${all.length} 人` : `已加载：${candidates.length} 人`;
             return [`${title}｜${notes.join('｜')}`, summary, '', renderRecommendList(candidates)].join('\n');
         });

@@ -16,6 +16,7 @@ interface CommandCapability {
   filters: Record<string, FilterCapability>;
   pagination: { mode: string; maxLimit?: number; note?: string };
   output: { text: boolean; json: boolean; envelope: boolean };
+  note?: string;
 }
 
 const filters = (modes: Record<string, FilterMode>): Record<string, FilterCapability> =>
@@ -69,12 +70,17 @@ export function buildCapabilities(cliVersion: string) {
           jobKeyword: 'server',
           all: 'server',
           limit: 'server',
+          degree: 'server',
+          exp: 'server',
+          age: 'server',
+          active: 'server',
+          'hide-viewed-14d': 'server',
+          'hide-viewed': 'server',
           greetable: 'client',
           unviewed: 'client',
-          'hide-viewed-14d': 'client',
-          'hide-viewed': 'client',
           'no-history': 'client',
         }),
+        note: 'degree/exp/age/active 会配置推荐页「筛选」面板；hide-viewed-14d 设置平台「近期没有看过=近14天没有」并保留客户端未看过过滤',
         pagination: { mode: 'scroll', note: '--all 滚动到末页；--limit 同时限制加载目标与输出' },
         output: { text: true, json: false, envelope: false },
       } as CommandCapability,

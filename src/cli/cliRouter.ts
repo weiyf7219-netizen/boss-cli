@@ -213,11 +213,12 @@ function printHelp(): void {
       BOSS 蓝领约面单人流程；默认 dry-run，显式 --confirm 才写；提交前校验上下文/重复/额度，提交后回读面试邀请并发送固定通知；首版无 batch
   boss jd <name>
       读取指定职位 JD，缓存到 ~/.boss-cli/jd/ 下的 .md；命中已有缓存时直接返回，不访问职位页
-  boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
+  boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
       进入推荐页并读取推荐列表；带岗位关键字时先在岗位下拉中模糊匹配并切换
       --all  滚动加载到平台末页（最多 300 人）；--limit 同时作为加载目标和输出上限
+      --degree / --exp / --age / --active  平台筛选：学历 / 经验 / 年龄 / 活跃度（会打开并提交推荐页「筛选」面板）
       --greetable / --unviewed / --no-history  客户端筛选：仅可打招呼 / 仅未看过 / 仅无同事沟通
-      --hide-viewed-14d / --hide-viewed  同 --unviewed：仅保留推荐卡片平台未标记「看过」的人
+      --hide-viewed-14d / --hide-viewed  平台筛选「近期没有看过=近14天没有」＋客户端仅未看过
       输出仍按“常规推荐 / 打招呼产生的推荐”两组展示；序号是平台列表原始序号
   boss search [关键词] [--job <岗位>] [--city <城市>] [--school <院校要求>]
               [--degree <学历>|--degree-range <下限-上限>]
@@ -921,14 +922,15 @@ export async function executeCommand(
   if (cmd === 'recommend') {
     const { rest, opts, flags } = parseOpts(tail);
     const usage =
-      '❌ 用法: recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]';
+      '❌ 用法: recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]';
     if (rest[0] === 'preview') {
       die('❌ 请改用: boss preview <姓名>（已不再使用 recommend preview）');
     }
     const allowedFlags = new Set(['all', 'greetable', 'unviewed', 'hide-viewed-14d', 'hide-viewed', 'no-history']);
     const badFlags = Array.from(flags).filter((flag) => !allowedFlags.has(flag));
     if (badFlags.length > 0) die(usage);
-    const extraOpts = Object.keys(opts).filter((key) => key !== 'limit');
+    const allowedOpts = new Set(['limit', 'degree', 'exp', 'age', 'active']);
+    const extraOpts = Object.keys(opts).filter((key) => !allowedOpts.has(key));
     if (extraOpts.length > 0) die(usage);
 
     let limit: number | undefined;
@@ -942,12 +944,20 @@ export async function executeCommand(
     }
 
     const jobKeyword = rest.join(' ').trim();
+    const viewed14d = flags.has('hide-viewed-14d') || flags.has('hide-viewed');
+    const filterOptions: Record<string, string> = {};
+    for (const key of ['degree', 'exp', 'age', 'active'] as const) {
+      const value = opts[key]?.trim();
+      if (value) filterOptions[key] = value;
+    }
     return implRecommend(jobKeyword || undefined, {
       all: flags.has('all'),
       ...(limit !== undefined ? { limit } : {}),
       greetable: flags.has('greetable'),
-      unviewed: flags.has('unviewed') || flags.has('hide-viewed-14d') || flags.has('hide-viewed'),
+      unviewed: flags.has('unviewed') || viewed14d,
       noHistory: flags.has('no-history'),
+      ...filterOptions,
+      ...(viewed14d ? { viewed14d: true } : {}),
     });
   }
 

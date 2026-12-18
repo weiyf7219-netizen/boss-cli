@@ -194,7 +194,7 @@ boss shutdown
 | `boss list [--unread] [--all|--limit <数量>] [--tab <分类>] [--json|--envelope]` | 读取全部或未读聊天列表；`--json/--envelope` 返回结构化列表 |
 | `boss chat <姓名> [--strict] [--json|--envelope]` | 打开已有会话，默认包含匹配，`--strict` 精确匹配；输出摘要和当前已加载消息；`--json/--envelope` 输出结构化会话摘要（candidateReplyCount / hasIncomingHumanMessage / hasOutgoingMessage / lastIncomingMessages / lastOutgoingMessages / recentMessages） |
 | `boss chat [姓名] --index <序号> [--unread] [--strict] [--json|--envelope]` | 按聊天列表序号打开会话，提供姓名时同时校验姓名；支持结构化输出 |
-| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出，后三个为客户端筛选；`--hide-viewed-14d` 与 `--unviewed` 同义（仅保留推荐卡片未标记「看过」的人） |
+| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出；`--degree/--exp/--age/--active` 配置推荐页「筛选」面板（支持 `本科及以上`、`3年及以上`、`40岁及以下` 等映射）；`--hide-viewed-14d` 同时设置平台「近期没有看过=近14天没有」与客户端未看过过滤；`--greetable/--unviewed/--no-history` 为客户端筛选 |
 | `boss search [关键词] [筛选参数] [--hide-viewed-14d] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--hide-viewed-14d` 使用平台「过滤近14天查看」筛选；`--page` 按平台分页前进（兼容页码分页与点击加载更多），`--json`/`--envelope` 输出结构化数据 |
 | `boss capabilities` | 输出机器可读的能力清单（筛选生效方式、分页、稳定 ID、退出码） |
 | `boss preview <姓名>` / `boss preview [姓名] --index <序号>` | 从当前推荐或搜索快照定位唯一候选人，预览在线简历并保存截图，消耗平台查看额度 |
@@ -266,12 +266,14 @@ boss capabilities                                # 查能力清单，不访问�
 ```bash
 boss recommend "硬件工程师" --all                 # 滚动到平台末页（最多 300 人）
 boss recommend "硬件工程师" --limit 50            # 加载并最多输出 50 人
-boss recommend "硬件工程师" --greetable --no-history  # 只保留可打招呼、无同事沟通的人
-boss recommend "硬件工程师" --hide-viewed-14d      # 仅保留推荐卡片未标记「看过」的人（同 --unviewed）
+boss recommend "硬件工程师" --degree "本科及以上" --exp "3年及以上" --age "40岁及以下" --active "本月活跃" --hide-viewed-14d  # 配置推荐页平台筛选
+boss recommend "硬件工程师" --greetable --no-history  # 只保留可打招呼、无同事沟通的人（客户端）
 ```
 
-- `--greetable` / `--unviewed` / `--hide-viewed-14d` / `--no-history` 是客户端筛选；输出里的序号仍是平台列表原始序号，可直接给 `preview --index` / `greet --index` 使用。
-- `boss search --hide-viewed-14d` 对应平台「过滤近14天查看」筛选项，由平台服务端生效；页面没有该控件时直接报错，不静默忽略。
+- `--degree` / `--exp` / `--age` / `--active` 会打开推荐页「筛选」面板、清除旧筛选后设置并点击「确定」；支持按计划/岗位档案常见写法映射：`本科及以上` 展开为 本科+硕士+博士，`3年及以上` 展开为 3-5年+5-10年+10年以上，`40岁及以下` 设为年龄滑块 16-40，`近30日活跃` 映射为 `本月活跃`。
+- `--hide-viewed-14d`（同 `--hide-viewed`）会设置平台「近期没有看过=近14天没有」，同时保留客户端仅未看过过滤；`--unviewed` 仍只是客户端筛选。
+- `--greetable` / `--unviewed` / `--no-history` 是客户端筛选；输出里的序号仍是平台列表原始序号，可直接给 `preview --index` / `greet --index` 使用。
+- `boss search --hide-viewed-14d` 对应平台「过滤近14天查看」筛选项，由平台服务端生效；推荐页和搜索页页面没有对应控件时直接报错，不静默忽略。
 - 输出继续按“常规推荐 / 打招呼产生的推荐”两组展示，不会合并来源。
 
 批量打招呼默认只出计划：

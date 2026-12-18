@@ -19,6 +19,7 @@ interface CommandCapability {
         json: boolean;
         envelope: boolean;
     };
+    note?: string;
 }
 export declare function buildCapabilities(cliVersion: string): {
     schemaVersion: number;

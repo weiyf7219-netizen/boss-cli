@@ -50,6 +50,11 @@ test('capabilities: search 声明单页、稳定 ID 与 envelope 输出', () => 
   assert.equal(caps.commands.search.pagination.mode, 'page');
   assert.equal(caps.commands.search.filters.page.mode, 'server');
   assert.equal(caps.commands.search.output.envelope, true);
+  assert.equal(caps.commands.recommend.filters.degree.mode, 'server');
+  assert.equal(caps.commands.recommend.filters.exp.mode, 'server');
+  assert.equal(caps.commands.recommend.filters.age.mode, 'server');
+  assert.equal(caps.commands.recommend.filters.active.mode, 'server');
+  assert.equal(caps.commands.recommend.filters['hide-viewed-14d'].mode, 'server');
 });
 
 test('boss capabilities 命令输出可解析 JSON，不启动浏览器', async () => {
