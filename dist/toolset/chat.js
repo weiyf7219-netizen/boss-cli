@@ -215,6 +215,36 @@ async function closeChatHistoryPopup(page) {
         throw new Error(`关闭「沟通记录」弹层失败：${msg}`);
     }
 }
+function directionForFrom(from) {
+    if (from === 'friend')
+        return 'candidate';
+    if (from === 'myself')
+        return 'me';
+    if (from === 'system')
+        return 'system';
+    return 'unknown';
+}
+export function summarizeChatSnapshot(snapshot, candidate) {
+    const messages = snapshot.messages.map((message) => ({
+        time: message.time,
+        direction: directionForFrom(message.from),
+        type: message.type ?? 'unknown',
+        text: message.text,
+    }));
+    const candidateTurns = messages.filter((message) => message.direction === 'candidate' && message.type === 'text' && message.text.trim().length > 0);
+    const outboundTurns = messages.filter((message) => message.direction === 'me' && message.text.trim().length > 0);
+    return {
+        candidate,
+        hasFriendResumeAttachment: snapshot.hasFriendResumeAttachment,
+        candidateReplyCount: candidateTurns.length,
+        hasIncomingHumanMessage: candidateTurns.length > 0,
+        outgoingMessageCount: outboundTurns.length,
+        hasOutgoingMessage: outboundTurns.length > 0,
+        lastIncomingMessages: candidateTurns.slice(-3).map((message) => message.text),
+        lastOutgoingMessages: outboundTurns.slice(-3).map((message) => message.text),
+        recentMessages: messages.slice(-20),
+    };
+}
 async function fetchCandidateSummary(page, expectedName, exactMatch) {
     const targetNameLiteral = JSON.stringify(expectedName);
     const exactMatchLiteral = JSON.stringify(exactMatch);
@@ -339,13 +369,19 @@ async function scrapeCurrentChatMessages(page) {
       }
       const friendRoot = item.querySelector(".item-friend");
       let friendText = "";
+      let friendType = "text";
       if (friendRoot) {
         friendText = norm(friendRoot.querySelector(".text > span")?.textContent);
         if (!friendText) {
           const resumeIcon = friendRoot.querySelector(".resume-icon");
           const title = norm(friendRoot.querySelector(".message-card-top-title")?.textContent);
           const cardBtn = norm(friendRoot.querySelector(".message-card-buttons .card-btn")?.textContent);
-          if (resumeIcon) hasFriendResumeAttachment = true;
+          if (resumeIcon) {
+            hasFriendResumeAttachment = true;
+            friendType = "resume";
+          } else if (title || cardBtn) {
+            friendType = "card";
+          }
           if (title || cardBtn) {
             const parts = [];
             if (title) parts.push(title);
@@ -360,12 +396,12 @@ async function scrapeCurrentChatMessages(page) {
         norm(item.querySelector(".item-system .message-card-top-title")?.textContent) ||
         norm(item.querySelector(".item-system .text span")?.textContent);
       if (friendText) {
-        messages.push({ text: friendText, time: currentTime, from: "friend" });
+        messages.push({ text: friendText, time: currentTime, from: "friend", type: friendType });
       } else if (myselfText) {
-        messages.push({ text: myselfText, time: currentTime, from: "myself" });
+        messages.push({ text: myselfText, time: currentTime, from: "myself", type: "text" });
       } else if (systemText) {
         if (!isBossPriorityUpsellSystemText(systemText)) {
-          messages.push({ text: systemText, time: currentTime, from: "system" });
+          messages.push({ text: systemText, time: currentTime, from: "system", type: "system" });
         }
       }
     }
@@ -612,5 +648,36 @@ export async function runOpenCandidateChat(page, candidateName, exact = true) {
         }
         throw new Error(`打开候选人聊天失败：${message}`);
     }
+}
+export async function readOpenedCandidateChatStructured(page) {
+    const currentUrl = page.url();
+    if (!isBossChatIndexUrl(currentUrl)) {
+        throw new Error('请先进入聊天列表页（/web/chat/index）并打开候选人聊天。');
+    }
+    const name = (await page.evaluate(`(() => {
+    const norm = (v) => (v ?? "").replace(/\s+/g, " ").trim();
+    const isVisible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+    };
+    const roots = Array.from(document.querySelectorAll(".base-info-single-container")).filter(isVisible);
+    const root = roots[0];
+    return norm(root?.querySelector(".name-box")?.textContent);
+  })()`));
+    if (!name)
+        throw new Error('当前未打开候选人聊天详情页。');
+    const snapshot = await scrapeCurrentChatMessages(page);
+    const summary = await fetchCandidateSummary(page, name, true);
+    return summarizeChatSnapshot(snapshot, summary);
+}
+export async function runOpenCandidateChatStructured(page, candidateName, exact = true) {
+    await runOpenCandidateChat(page, candidateName, exact);
+    return readOpenedCandidateChatStructured(page);
+}
+export async function runOpenCandidateChatByIndexStructured(page, params) {
+    await runOpenCandidateChatByIndex(page, params);
+    return readOpenedCandidateChatStructured(page);
 }
 //# sourceMappingURL=chat.js.map

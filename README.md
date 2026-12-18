@@ -192,8 +192,8 @@ boss shutdown
 | 命令 | 行为与前提 |
 | --- | --- |
 | `boss list [--unread] [--all|--limit <数量>] [--tab <分类>] [--json|--envelope]` | 读取全部或未读聊天列表；`--json/--envelope` 返回结构化列表 |
-| `boss chat <姓名> [--strict]` | 打开已有会话，默认包含匹配，`--strict` 精确匹配；输出摘要和当前已加载消息 |
-| `boss chat [姓名] --index <序号> [--unread] [--strict]` | 按聊天列表序号打开会话，提供姓名时同时校验姓名 |
+| `boss chat <姓名> [--strict] [--json|--envelope]` | 打开已有会话，默认包含匹配，`--strict` 精确匹配；输出摘要和当前已加载消息；`--json/--envelope` 输出结构化会话摘要（candidateReplyCount / hasIncomingHumanMessage / hasOutgoingMessage / lastIncomingMessages / lastOutgoingMessages / recentMessages） |
+| `boss chat [姓名] --index <序号> [--unread] [--strict] [--json|--envelope]` | 按聊天列表序号打开会话，提供姓名时同时校验姓名；支持结构化输出 |
 | `boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出，后三个为客户端筛选；`--hide-viewed-14d` 与 `--unviewed` 同义（仅保留推荐卡片未标记「看过」的人） |
 | `boss search [关键词] [筛选参数] [--hide-viewed-14d] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--hide-viewed-14d` 使用平台「过滤近14天查看」筛选；`--page` 按平台分页前进（兼容页码分页与点击加载更多），`--json`/`--envelope` 输出结构化数据 |
 | `boss capabilities` | 输出机器可读的能力清单（筛选生效方式、分页、稳定 ID、退出码） |
@@ -202,7 +202,12 @@ boss shutdown
 | `boss action history` | 在当前候选人会话读取“同事沟通”和“我的沟通”记录 |
 | `boss favorite --list` | 进入互动页并刷新「收藏牛人」，读取平台当前已加载收藏列表，创建独立序号快照 |
 | `boss positions` | 读取职位及开放、待开放、已关闭状态 |
+| `boss interview-invite doctor --workspace <dir> [--json|--envelope]` | 只读检查 CONTEXT 开关、policy、表单字段完整性与页面准备状态；不修改页面 |
+| `boss interview-invite status --workspace <dir> --name <姓名> --job <岗位> [--json|--envelope]` | 只读打开候选人会话并探测约面弹窗（会自动关闭），返回结构化聊天摘要、岗位白名单命中、上下文防重复、额度以及弹窗字段快照 |
+| `boss interview-invite send --workspace <dir> --name <姓名> --job <岗位> [--dry-run|--confirm] [--json|--envelope]` | BOSS 蓝领约面单人流程；默认 dry-run；显式 `--confirm` 才写；status 无阻断才提交，提交后验证弹窗关闭与面试邀请痕迹，再发固定通知并回读 |
 | `boss jd <名称>` | 读取指定职位 JD，缓存到 `~/.boss-cli/jd/`；命中已有缓存时直接返回缓存 |
+
+> BOSS 蓝领自动约面的约面入口与弹窗字段已做真机验证：`status` 只读探测弹窗并自动关闭；`send --dry-run` 预览；`send --confirm` 仅在双开关开启、岗位唯一命中白名单、status 无阻断时才填写 7 个字段并提交，随后验证弹窗关闭和面试邀请痕迹、发送 policy 固定通知并回读。首版仅单人、仅 BOSS。
 
 ### 机器可读输出与退出码
 

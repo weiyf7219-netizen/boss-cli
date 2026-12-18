@@ -44,6 +44,7 @@ export declare function buildCapabilities(cliVersion: string): {
         preview: CommandCapability;
         greet: CommandCapability;
         'greet-batch': CommandCapability;
+        'interview-invite': CommandCapability;
     };
 };
 export {};

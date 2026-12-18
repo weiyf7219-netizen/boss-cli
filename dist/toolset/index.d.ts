@@ -1,4 +1,6 @@
 import { CHAT_LIST_TABS, parseChatListTab, type ChatListTab, type ListCandidatesOptions, type ListFetchMode, type ListResult } from './list.js';
+import { type ChatStructuredSummary } from './chat.js';
+import { type InterviewInviteStatus, type InterviewInviteDoctor, type InterviewInviteSendResult } from './interview-invite.js';
 import { type ChatPageAction } from './action.js';
 import { type NormalSearchOptions, type NormalSearchResult } from './normal-search.js';
 export { parseFilterLabels, normalizeFilterLabel, parseRangeArg, expTokenToIndex, degreeTokenToIndex, degreeSliderLabel, expSliderLabel, ageTokenToLabel, defaultSearchCityFromEnv, } from './normal-search.js';
@@ -20,6 +22,25 @@ export declare function implOpenChatByIndex(params: {
     expectedName?: string;
     exact?: boolean;
 }): Promise<string>;
+export declare function implOpenChatStructured(candidateName: string, exact: boolean): Promise<ChatStructuredSummary>;
+export declare function implOpenChatByIndexStructured(params: {
+    index: number;
+    unreadOnly?: boolean;
+    expectedName?: string;
+    exact?: boolean;
+}): Promise<ChatStructuredSummary>;
+export declare function implInterviewInviteStatus(params: {
+    workspace: string;
+    name: string;
+    job: string;
+}): Promise<InterviewInviteStatus>;
+export declare function implInterviewInviteDoctor(workspace: string): Promise<InterviewInviteDoctor>;
+export declare function implInterviewInviteSend(params: {
+    workspace: string;
+    name: string;
+    job: string;
+    confirm: boolean;
+}): Promise<InterviewInviteSendResult>;
 export declare function implChatAction(params: {
     action: ChatPageAction;
     remark?: string;
@@ -58,4 +79,6 @@ export declare function implRecommendGreet(opts: {
 }): Promise<string>;
 export declare function implRecommendGreetBatch(opts: BatchGreetOptions): Promise<string>;
 export { implSetBaiduCredentials } from './baidu_credentials.js';
+export type { InterviewInviteStatus, InterviewInviteDoctor, InterviewInviteDryRun, InterviewInviteConfirmResult, InterviewInviteSendResult, } from './interview-invite.js';
+export type { ChatStructuredSummary } from './chat.js';
 //# sourceMappingURL=index.d.ts.map

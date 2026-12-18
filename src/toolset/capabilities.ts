@@ -103,6 +103,17 @@ export function buildCapabilities(cliVersion: string) {
         pagination: { mode: 'none', note: '按当前已加载的推荐列表批量执行；默认 dry-run' },
         output: { text: true, json: false, envelope: false },
       } as CommandCapability,
+      'interview-invite': {
+        filters: filters({
+          workspace: 'client',
+          name: 'client',
+          job: 'client',
+          'dry-run': 'client',
+          confirm: 'client',
+        }),
+        pagination: { mode: 'none', note: '首版仅 BOSS 单人 doctor/status/send；需双开关与岗位白名单；--confirm 执行页面提交' },
+        output: { text: true, json: true, envelope: true },
+      } as CommandCapability,
     },
   };
 }

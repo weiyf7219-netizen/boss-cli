@@ -5,7 +5,7 @@
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { closeRemoteBrowser, detachBrowserSession, probeRemoteHeadless, REMOTE_DEBUGGING_PORT, resolveHeadlessFromEnv, } from '../browser/index.js';
-import { CHAT_LIST_TABS, parseChatListTab, implChatAction, implLogin, implListCandidates, implListUnreadCandidates, implOpenChatByIndex, implListPositions, implListPositionsWithOptions, implNormalSearch, runReload, runFavorite, parseFilterLabels, implOpenChat, implRecommend, implPreview, implRecommendGreet, implRecommendGreetBatch, implSetBaiduCredentials, implBossSearch, implSendMessage, } from '../toolset/index.js';
+import { CHAT_LIST_TABS, parseChatListTab, implChatAction, implLogin, implListCandidates, implListUnreadCandidates, implOpenChatByIndex, implOpenChatStructured, implOpenChatByIndexStructured, implInterviewInviteStatus, implInterviewInviteDoctor, implInterviewInviteSend, implListPositions, implListPositionsWithOptions, implNormalSearch, runReload, runFavorite, parseFilterLabels, implOpenChat, implRecommend, implPreview, implRecommendGreet, implRecommendGreetBatch, implSetBaiduCredentials, implBossSearch, implSendMessage, } from '../toolset/index.js';
 import { printBossInteractiveBanner } from './banner.js';
 import { printPackageUpdateNoticeIfDue, printVersionInfo, runPackageUpdate, } from './version.js';
 import { acquireBusyLock, releaseBusyLock } from '../common/busy_lock.js';
@@ -130,8 +130,10 @@ function printHelp() {
       读取聊天列表候选人；默认读取「全部」顶部分类首屏窗口，--unread 仅显示未读（角标>0）
       --all 向下滚动并等待懒加载读完当前分类全部会话；--limit <数量> 最多读取指定人数（与 --all 互斥）
       --tab <全部|新招呼|沟通中|已约面> 切换沟通页顶部分类后再读取；不传时若存在顶部分类栏则切回「全部」
-  boss chat <姓名> [--strict]
+  boss chat <姓名> [--strict] [--json|--envelope]
       打开指定联系人会话；默认包含匹配，--strict 为精确匹配
+      --json / --envelope：输出结构化会话摘要（candidateReplyCount / hasIncomingHumanMessage /
+      hasOutgoingMessage / lastIncomingMessages / lastOutgoingMessages / recentMessages）
   boss chat [姓名] --index <序号> [--unread] [--strict]
       按 boss list 输出的 1-based 序号打开会话；--unread 表示序号对应 boss list --unread
       同时提供姓名时会校验该序号候选人姓名，--strict 表示精确校验
@@ -150,6 +152,12 @@ function printHelp() {
       返回仅确认已提交发送，不代表送达；后续求简历失败也可能已发出文本，请核对聊天记录后再决定是否重试
   boss positions
       读取当前职位列表（含开放/待开放/已关闭状态）；只读job_v2列表frame，统计有职位但无卡片时会报错
+  boss interview-invite doctor --workspace <dir> [--json|--envelope]
+      只读检查 CONTEXT 开关、policy、表单字段完整性与页面准备状态；不修改页面
+  boss interview-invite status --workspace <dir> --name <姓名> --job <岗位> [--json|--envelope]
+      只读打开候选人会话并探测约面弹窗（自动关闭），返回聊天摘要、policy 命中、防重复、额度和弹窗字段快照
+  boss interview-invite send --workspace <dir> --name <姓名> --job <岗位> [--dry-run|--confirm] [--json|--envelope]
+      BOSS 蓝领约面单人流程；默认 dry-run，显式 --confirm 才写；提交前校验上下文/重复/额度，提交后回读面试邀请并发送固定通知；首版无 batch
   boss jd <name>
       读取指定职位 JD，缓存到 ~/.boss-cli/jd/ 下的 .md；命中已有缓存时直接返回，不访问职位页
   boss recommend [岗位关键字] [--all] [--limit <数量>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
@@ -405,6 +413,12 @@ function startProcessingSpinner() {
         output.write(' \r');
     };
 }
+function serializeStructuredResult(command, data, flags, meta = {}) {
+    if (flags.has('envelope')) {
+        return JSON.stringify(buildEnvelope(command, data, { fetchedAt: new Date().toISOString(), ...meta }, getPackageMeta().version), null, 2);
+    }
+    return JSON.stringify(data, null, 2);
+}
 /**
  * 执行一条子命令并返回结果（与传入 `process.argv` 切片语义一致，不含 `boss` 本身）。
  * 默认返回纯文本；结构化命令（目前是 search）在 --json/--envelope 时返回对象。
@@ -529,11 +543,21 @@ export async function executeCommand(argv) {
         }
         // 默认模糊匹配（包含）；仅在指定 --strict 时做精确匹配
         const exact = flags.has('strict');
+        const structured = flags.has('json') || flags.has('envelope');
         const indexRaw = (opts.index ?? opts.i ?? '').trim();
         if (indexRaw) {
             const index = Number(indexRaw);
             if (!Number.isInteger(index) || index < 1) {
                 die(`❌ chat --index 必须是从 1 开始的整数，当前值: ${indexRaw}`);
+            }
+            if (structured) {
+                const data = await implOpenChatByIndexStructured({
+                    index,
+                    unreadOnly: flags.has('unread'),
+                    expectedName: nameArg || undefined,
+                    exact,
+                });
+                return serializeStructuredResult('chat', data, flags);
             }
             return implOpenChatByIndex({
                 index,
@@ -547,6 +571,10 @@ export async function executeCommand(argv) {
         }
         if (!nameArg) {
             die('❌ 用法: chat <姓名> [--strict]；或 chat [姓名] --index <序号> [--unread]');
+        }
+        if (structured) {
+            const data = await implOpenChatStructured(nameArg, exact);
+            return serializeStructuredResult('chat', data, flags);
         }
         return implOpenChat(nameArg, exact);
     }
@@ -584,6 +612,57 @@ export async function executeCommand(argv) {
         }
         const requestResume = flags.has('request-resume');
         return implSendMessage({ text, requestResume });
+    }
+    if (cmd === 'interview-invite') {
+        const { rest, flags, opts } = parseOpts(tail);
+        const usage = '❌ 用法: interview-invite doctor --workspace <dir> [--json|--envelope]\n' +
+            '        interview-invite status --workspace <dir> --name <姓名> --job <岗位> [--json|--envelope]\n' +
+            '        interview-invite send --workspace <dir> --name <姓名> --job <岗位> [--dry-run|--confirm] [--json|--envelope]';
+        const sub = (rest.shift() ?? '').trim().toLowerCase();
+        if (!['doctor', 'status', 'send'].includes(sub))
+            die(usage);
+        if (rest.length > 0)
+            die(usage);
+        const allowedOpts = sub === 'doctor' ? new Set(['workspace']) : new Set(['workspace', 'name', 'job']);
+        const allowedFlags = new Set(['json', 'envelope', ...(sub === 'send' ? ['dry-run', 'confirm'] : [])]);
+        const badOpts = Object.keys(opts).filter((key) => !allowedOpts.has(key));
+        const badFlags = Array.from(flags).filter((flag) => !allowedFlags.has(flag));
+        if (badOpts.length > 0 || badFlags.length > 0) {
+            die(`❌ interview-invite ${sub} 不支持参数: ${[...badOpts.map((k) => `--${k}`), ...badFlags.map((f) => `--${f}`)].join(' ')}\n${usage}`);
+        }
+        const workspace = (opts.workspace ?? '').trim();
+        if (!workspace)
+            die('❌ interview-invite 必须指定 --workspace');
+        if (sub === 'doctor') {
+            const data = await implInterviewInviteDoctor(workspace);
+            return flags.has('json') || flags.has('envelope')
+                ? serializeStructuredResult(`interview-invite ${sub}`, data, flags)
+                : `interview-invite doctor: ready=${data.ready}; blockers=${data.blockers.join(', ') || '无'}; ${data.note}`;
+        }
+        const name = (opts.name ?? '').trim();
+        const job = (opts.job ?? '').trim();
+        if (!name || !job)
+            die(`❌ interview-invite ${sub} 必须同时提供 --name 和 --job\n${usage}`);
+        if (sub === 'status') {
+            const data = await implInterviewInviteStatus({ workspace, name, job });
+            return flags.has('json') || flags.has('envelope')
+                ? serializeStructuredResult(`interview-invite ${sub}`, data, flags)
+                : `interview-invite status: eligible=${data.eligible}; contextEligible=${data.contextEligible}; blockers=${data.blockers.join(', ') || '无'}`;
+        }
+        if (flags.has('dry-run') && flags.has('confirm')) {
+            die('❌ interview-invite send 的 --dry-run 与 --confirm 不能同时使用。');
+        }
+        const data = await implInterviewInviteSend({
+            workspace,
+            name,
+            job,
+            confirm: flags.has('confirm'),
+        });
+        return flags.has('json') || flags.has('envelope')
+            ? serializeStructuredResult(`interview-invite ${sub}`, data, flags)
+            : `interview-invite send (${data.mode}): ${data.mode === 'dry-run'
+                ? `wouldSend=${data.wouldSend}`
+                : `inviteConfirmed=${data.inviteConfirmed}; notifyReadback=${data.notify.readback}`}; blockers=${data.blockers.join(', ') || '无'}`;
     }
     if (cmd === 'positions') {
         const { rest, opts, flags } = parseOpts(tail);

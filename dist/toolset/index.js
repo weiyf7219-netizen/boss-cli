@@ -2,7 +2,8 @@
 import { runLogin } from './login.js';
 import { CHAT_LIST_TABS, parseChatListTab, runGetCandidateList, } from './list.js';
 import { runListOpenPositions } from './jd.js';
-import { runOpenCandidateChat, runOpenCandidateChatByIndex } from './chat.js';
+import { runOpenCandidateChat, runOpenCandidateChatByIndex, runOpenCandidateChatStructured, runOpenCandidateChatByIndexStructured, } from './chat.js';
+import { getInterviewInviteStatus, runInterviewInviteDoctor, runInterviewInviteSend, } from './interview-invite.js';
 import { runChatActionOnCurrentConversation, } from './action.js';
 import { runSendChatMessage } from './send.js';
 import { withBossSessionPage } from '../common/boss_session_page.js';
@@ -34,6 +35,26 @@ export async function implOpenChatByIndex(params) {
         expectedName: params.expectedName,
         exact: params.exact,
     }));
+}
+export async function implOpenChatStructured(candidateName, exact) {
+    return withBossSessionPage(async (page) => runOpenCandidateChatStructured(page, candidateName, exact));
+}
+export async function implOpenChatByIndexStructured(params) {
+    return withBossSessionPage(async (page) => runOpenCandidateChatByIndexStructured(page, {
+        index: params.index,
+        filter: params.unreadOnly ? 'unread' : 'all',
+        expectedName: params.expectedName,
+        exact: params.exact,
+    }));
+}
+export async function implInterviewInviteStatus(params) {
+    return getInterviewInviteStatus(params);
+}
+export async function implInterviewInviteDoctor(workspace) {
+    return runInterviewInviteDoctor(workspace);
+}
+export async function implInterviewInviteSend(params) {
+    return runInterviewInviteSend(params);
 }
 export async function implChatAction(params) {
     return withBossSessionPage(async (page) => runChatActionOnCurrentConversation(page, params));

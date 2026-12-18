@@ -10,7 +10,23 @@ import {
   type ListResult,
 } from './list.js';
 import { runListOpenPositions } from './jd.js';
-import { runOpenCandidateChat, runOpenCandidateChatByIndex } from './chat.js';
+import {
+  runOpenCandidateChat,
+  runOpenCandidateChatByIndex,
+  runOpenCandidateChatStructured,
+  runOpenCandidateChatByIndexStructured,
+  type ChatStructuredSummary,
+} from './chat.js';
+import {
+  getInterviewInviteStatus,
+  runInterviewInviteDoctor,
+  runInterviewInviteSend,
+  type InterviewInviteStatus,
+  type InterviewInviteDoctor,
+  type InterviewInviteDryRun,
+  type InterviewInviteConfirmResult,
+  type InterviewInviteSendResult,
+} from './interview-invite.js';
 import {
   runChatActionOnCurrentConversation,
   type ChatPageAction,
@@ -81,6 +97,50 @@ export async function implOpenChatByIndex(params: {
       exact: params.exact,
     }),
   );
+}
+
+export async function implOpenChatStructured(
+  candidateName: string,
+  exact: boolean,
+): Promise<ChatStructuredSummary> {
+  return withBossSessionPage(async (page) => runOpenCandidateChatStructured(page, candidateName, exact));
+}
+
+export async function implOpenChatByIndexStructured(params: {
+  index: number;
+  unreadOnly?: boolean;
+  expectedName?: string;
+  exact?: boolean;
+}): Promise<ChatStructuredSummary> {
+  return withBossSessionPage(async (page) =>
+    runOpenCandidateChatByIndexStructured(page, {
+      index: params.index,
+      filter: params.unreadOnly ? 'unread' : 'all',
+      expectedName: params.expectedName,
+      exact: params.exact,
+    }),
+  );
+}
+
+export async function implInterviewInviteStatus(params: {
+  workspace: string;
+  name: string;
+  job: string;
+}): Promise<InterviewInviteStatus> {
+  return getInterviewInviteStatus(params);
+}
+
+export async function implInterviewInviteDoctor(workspace: string): Promise<InterviewInviteDoctor> {
+  return runInterviewInviteDoctor(workspace);
+}
+
+export async function implInterviewInviteSend(params: {
+  workspace: string;
+  name: string;
+  job: string;
+  confirm: boolean;
+}): Promise<InterviewInviteSendResult> {
+  return runInterviewInviteSend(params);
 }
 
 export async function implChatAction(params: {
@@ -167,3 +227,11 @@ export async function implRecommendGreetBatch(opts: BatchGreetOptions): Promise<
 }
 
 export { implSetBaiduCredentials } from './baidu_credentials.js';
+export type {
+  InterviewInviteStatus,
+  InterviewInviteDoctor,
+  InterviewInviteDryRun,
+  InterviewInviteConfirmResult,
+  InterviewInviteSendResult,
+} from './interview-invite.js';
+export type { ChatStructuredSummary } from './chat.js';
