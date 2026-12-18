@@ -41,6 +41,7 @@ test('recommend age filter: maps open and closed ranges to slider endpoints', ()
 test('recommend active filter: accepts platform labels and common aliases', () => {
   assert.equal(normalizeRecommendActiveFilter('本月活跃'), '本月活跃');
   assert.equal(normalizeRecommendActiveFilter('近30日活跃'), '本月活跃');
+  assert.equal(normalizeRecommendActiveFilter('30天内活跃'), '本月活跃');
   assert.equal(normalizeRecommendActiveFilter('近7日活跃'), '本周活跃');
   assert.equal(normalizeRecommendActiveFilter('不限'), '不限');
   assert.equal(normalizeRecommendActiveFilter(''), null);

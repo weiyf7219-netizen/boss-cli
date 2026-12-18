@@ -147,6 +147,162 @@ export function ageTokenToLabel(token) {
     }
     return `${age}岁`;
 }
+/**
+ * 把计划/岗位档案风格的学历要求转成 boss search 能直接执行的参数。
+ * 平台预设只有：不限 / 本科及以上 / 硕士及以上 / 博士；大专等没有预设档位的走滑块区间。
+ * 认不出的值原样留在 `degree`，由页面选择函数报错并列出实际可选项，不静默猜。
+ */
+export function normalizeNormalSearchDegreeInput(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return { degree: '', degreeRange: '' };
+    const compact = token.replace(/\s+/g, '');
+    if (compact === '不限')
+        return { degree: '不限', degreeRange: '' };
+    if (compact === '本科及以上' || compact === '本科以上' || compact === '本科') {
+        return { degree: '本科及以上', degreeRange: '' };
+    }
+    if (compact === '硕士及以上' || compact === '硕士以上' || compact === '硕士') {
+        return { degree: '硕士及以上', degreeRange: '' };
+    }
+    if (compact === '博士' || compact === '博士及以上' || compact === '博士以上') {
+        return { degree: '博士', degreeRange: '' };
+    }
+    if (compact === '大专' || compact === '大专及以上' || compact === '大专以上') {
+        return { degree: '', degreeRange: '大专-博士' };
+    }
+    return { degree: token, degreeRange: '' };
+}
+/**
+ * 把计划/岗位档案风格的经验要求转成 boss search 的参数。
+ * 预设档位保持单选；`3年及以上`、`3-8年`、`10年以上`、`3年以下` 等走自定义滑块区间。
+ * 认不出的值原样留给页面选择函数报错，绝不猜近似档位。
+ */
+export function normalizeNormalSearchExpInput(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return { exp: '', expRange: '' };
+    const compact = token.replace(/\s+/g, '');
+    if (compact === '应届' || compact === '在校')
+        return { exp: '在校/应届', expRange: '' };
+    if (['不限', '在校/应届', '25年毕业', '26年毕业', '26年后毕业', '1-3年', '3-5年', '5-10年'].includes(compact)) {
+        return { exp: compact, expRange: '' };
+    }
+    if (compact === '10年以上' || compact === '10年及以上' || compact === '10年或以上' || compact === '10+') {
+        return { exp: '', expRange: '10-10+' };
+    }
+    const atLeast = compact.match(/^(\d+)\s*年?\s*(?:及以上|或以上|以上|\+)$/);
+    if (atLeast) {
+        const years = Number(atLeast[1]);
+        if (!Number.isInteger(years) || years < 1 || years > 10) {
+            throw new Error(`BOSS 搜索经验要求「${token}」超出滑块范围：只支持 1-10 年及以上（如 3年及以上 / 10年以上）。`);
+        }
+        return { exp: '', expRange: `${years}-10+` };
+    }
+    const atMost = compact.match(/^(\d+)\s*年?\s*(?:及以下|以下|以内)$/);
+    if (atMost) {
+        const years = Number(atMost[1]);
+        if (!Number.isInteger(years) || years < 1 || years > 10) {
+            throw new Error(`BOSS 搜索经验要求「${token}」超出滑块范围：只支持 1-10 年及以下（如 3年以下）。`);
+        }
+        return { exp: '', expRange: `应届-${years}` };
+    }
+    const range = compact.match(/^(\d+)\s*年?\s*[-－~～至到]\s*(\d+)\s*年?$/);
+    if (range) {
+        const min = Number(range[1]);
+        const max = Number(range[2]);
+        if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max > 10 || min > max) {
+            throw new Error(`BOSS 搜索经验区间「${token}」无效：只支持 1-10 年区间（如 3-8年）。`);
+        }
+        return { exp: '', expRange: `${min}-${max}` };
+    }
+    return { exp: token, expRange: '' };
+}
+/**
+ * 把计划/岗位档案风格的年龄要求转成 boss search 的参数。
+ * 预设档位保持单选；`40岁及以下`、`20-35`、`40岁以上` 等走年龄自定义下拉。
+ * 认不出的值原样留给页面选择函数报错。
+ */
+export function normalizeNormalSearchAgeInput(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return { age: '', ageRange: '' };
+    const compact = token.replace(/\s+/g, '');
+    if (compact === '不限')
+        return { age: '不限', ageRange: '' };
+    const presetInput = compact.replace(/岁/g, '');
+    if (['20-25', '25-30', '30-35', '35-40', '40-50', '50以上'].includes(presetInput)) {
+        return { age: presetInput, ageRange: '' };
+    }
+    if (compact === '50岁以上' || compact === '50+') {
+        return { age: '50以上', ageRange: '' };
+    }
+    const atMost = compact.match(/^(\d{1,2})\s*岁?\s*(?:及以下|以下|以内)$/);
+    if (atMost) {
+        const max = Number(atMost[1]);
+        if (!Number.isInteger(max) || max < 16 || max > 46) {
+            throw new Error(`BOSS 搜索年龄要求「${token}」超出滑块范围：16-46 岁（如 40岁及以下）；更大年龄请用预设档位（40-50 / 50以上）。`);
+        }
+        return { age: '', ageRange: `16-${max}` };
+    }
+    const atLeast = compact.match(/^(\d{1,2})\s*岁?\s*(?:及以上|或以上|以上|\+)$/);
+    if (atLeast) {
+        const min = Number(atLeast[1]);
+        if (!Number.isInteger(min) || min < 16 || min > 46) {
+            throw new Error(`BOSS 搜索年龄要求「${token}」超出滑块范围：16-46 岁（如 40岁以上）；更大年龄请用预设档位（40-50 / 50以上）。`);
+        }
+        return { age: '', ageRange: `${min}-46+` };
+    }
+    const range = compact.match(/^(\d{1,2})\s*岁?\s*[-－~～至到]\s*(\d{1,2})\s*岁?$/);
+    if (range) {
+        const min = Number(range[1]);
+        const max = Number(range[2]);
+        if (!Number.isInteger(min) || !Number.isInteger(max) || min < 16 || max > 46 || min > max) {
+            throw new Error(`BOSS 搜索年龄区间「${token}」无效：只支持 16-46 岁区间（如 20-35）。`);
+        }
+        return { age: '', ageRange: `${min}-${max}` };
+    }
+    return { age: token, ageRange: '' };
+}
+/**
+ * 把计划/岗位档案风格的活跃度写法转成 boss search 页面的完整文案。
+ * 平台搜索下拉实际选项：不限 / 刚刚活跃 / 今日活跃 / 3日内活跃 / 近一周活跃 / 近一个月活跃。
+ * 认不出的值原样传给页面选择函数，由它报错并列出平台实际选项。
+ */
+export function normalizeNormalSearchActiveInput(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return '';
+    const compact = token.replace(/\s+/g, '');
+    const aliases = {
+        '不限': '不限',
+        '刚刚活跃': '刚刚活跃',
+        '今日活跃': '今日活跃',
+        '今天活跃': '今日活跃',
+        '3日内活跃': '3日内活跃',
+        '近3日活跃': '3日内活跃',
+        '近3天活跃': '3日内活跃',
+        '3天内活跃': '3日内活跃',
+        '近一周活跃': '近一周活跃',
+        '本周活跃': '近一周活跃',
+        '近7日活跃': '近一周活跃',
+        '近7天活跃': '近一周活跃',
+        '7天内活跃': '近一周活跃',
+        '一周内活跃': '近一周活跃',
+        '近一个月活跃': '近一个月活跃',
+        '本月活跃': '近一个月活跃',
+        '近30日活跃': '近一个月活跃',
+        '近30天活跃': '近一个月活跃',
+        '30天内活跃': '近一个月活跃',
+        '30日内活跃': '近一个月活跃',
+        '近1个月活跃': '近一个月活跃',
+        '近1个月': '近一个月活跃',
+        '近一个月': '近一个月活跃',
+        '一个月内活跃': '近一个月活跃',
+        '近一个月内活跃': '近一个月活跃',
+    };
+    return aliases[compact] ?? token;
+}
 export function isBossChatSearchUrl(url) {
     try {
         const u = new URL(url);
@@ -2312,25 +2468,40 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
     const kw = (opts.keyword ?? '').trim();
     const jobKw = (opts.jobKeyword ?? '').trim();
     const city = (opts.city ?? defaultSearchCityFromEnv()).trim();
-    const degree = (opts.degree ?? '').trim();
-    const degreeRange = (opts.degreeRange ?? '').trim();
+    const rawDegree = (opts.degree ?? '').trim();
+    const rawDegreeRange = (opts.degreeRange ?? '').trim();
     const schools = (opts.schools ?? []).map((s) => s.trim()).filter(Boolean);
-    const exp = (opts.exp ?? '').trim();
-    const expRange = (opts.expRange ?? '').trim();
-    const age = (opts.age ?? '').trim();
-    const ageRange = (opts.ageRange ?? '').trim();
-    if (degree && degreeRange) {
+    const rawExp = (opts.exp ?? '').trim();
+    const rawExpRange = (opts.expRange ?? '').trim();
+    const rawAge = (opts.age ?? '').trim();
+    const rawAgeRange = (opts.ageRange ?? '').trim();
+    if (rawDegree && rawDegreeRange) {
         throw new Error('--degree 和 --degree-range 只能给一个：预设档位和自定义区间在页面上是互斥的。');
     }
-    if (exp && expRange) {
+    if (rawExp && rawExpRange) {
         throw new Error('--exp 和 --exp-range 只能给一个：预设档位和自定义区间在页面上是互斥的。');
     }
-    if (age && ageRange) {
+    if (rawAge && rawAgeRange) {
         throw new Error('--age 和 --age-range 只能给一个：预设档位和自定义区间在页面上是互斥的。');
     }
+    const normalizedDegree = rawDegreeRange
+        ? { degree: rawDegree, degreeRange: rawDegreeRange }
+        : normalizeNormalSearchDegreeInput(rawDegree);
+    const degree = normalizedDegree.degree;
+    const degreeRange = normalizedDegree.degreeRange;
+    const normalizedExp = rawExpRange
+        ? { exp: rawExp, expRange: rawExpRange }
+        : normalizeNormalSearchExpInput(rawExp);
+    const exp = normalizedExp.exp;
+    const expRange = normalizedExp.expRange;
+    const normalizedAge = rawAgeRange
+        ? { age: rawAge, ageRange: rawAgeRange }
+        : normalizeNormalSearchAgeInput(rawAge);
+    const age = normalizedAge.age;
+    const ageRange = normalizedAge.ageRange;
     const status = (opts.status ?? []).map((s) => s.trim()).filter(Boolean);
     const jobHop = (opts.jobHop ?? '').trim();
-    const active = (opts.active ?? '').trim();
+    const active = normalizeNormalSearchActiveInput((opts.active ?? '').trim());
     const viewed14d = opts.viewed14d === true;
     const majors = (opts.majors ?? []).map((s) => s.trim()).filter(Boolean);
     const targetPage = Number(opts.page ?? 1);

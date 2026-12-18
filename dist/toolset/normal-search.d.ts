@@ -48,6 +48,39 @@ export declare function degreeTokenToIndex(token: string): number;
 export declare function expTokenToIndex(token: string): number;
 /** 把 `--age-range` 的一段转成年龄下拉里的文案。收 `16`~`46` 与 `46+`。 */
 export declare function ageTokenToLabel(token: string): string;
+/**
+ * 把计划/岗位档案风格的学历要求转成 boss search 能直接执行的参数。
+ * 平台预设只有：不限 / 本科及以上 / 硕士及以上 / 博士；大专等没有预设档位的走滑块区间。
+ * 认不出的值原样留在 `degree`，由页面选择函数报错并列出实际可选项，不静默猜。
+ */
+export declare function normalizeNormalSearchDegreeInput(raw?: string): {
+    degree: string;
+    degreeRange: string;
+};
+/**
+ * 把计划/岗位档案风格的经验要求转成 boss search 的参数。
+ * 预设档位保持单选；`3年及以上`、`3-8年`、`10年以上`、`3年以下` 等走自定义滑块区间。
+ * 认不出的值原样留给页面选择函数报错，绝不猜近似档位。
+ */
+export declare function normalizeNormalSearchExpInput(raw?: string): {
+    exp: string;
+    expRange: string;
+};
+/**
+ * 把计划/岗位档案风格的年龄要求转成 boss search 的参数。
+ * 预设档位保持单选；`40岁及以下`、`20-35`、`40岁以上` 等走年龄自定义下拉。
+ * 认不出的值原样留给页面选择函数报错。
+ */
+export declare function normalizeNormalSearchAgeInput(raw?: string): {
+    age: string;
+    ageRange: string;
+};
+/**
+ * 把计划/岗位档案风格的活跃度写法转成 boss search 页面的完整文案。
+ * 平台搜索下拉实际选项：不限 / 刚刚活跃 / 今日活跃 / 3日内活跃 / 近一周活跃 / 近一个月活跃。
+ * 认不出的值原样传给页面选择函数，由它报错并列出平台实际选项。
+ */
+export declare function normalizeNormalSearchActiveInput(raw?: string): string;
 type NormalSearchCandidate = {
     candidateId: string;
     name: string;
