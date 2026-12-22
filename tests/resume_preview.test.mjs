@@ -68,6 +68,7 @@ async function searchFixture() {
     '../browser/index.js': { sleepRandom: async () => {}, RESUME_PREVIEW_OPEN_GAP_MS: { min: 0, max: 0 } },
     '../common/boss_session_page.js': {},
     '../common/boss_greet_card_dialog.js': dialog,
+    './normal_search_vue.js': {},
   });
   return { state, frame, api, window };
 }

@@ -3,6 +3,7 @@ import { TimeoutError } from 'puppeteer-core';
 import { RESUME_PREVIEW_OPEN_GAP_MS, sleepRandom } from '../browser/index.js';
 import { withBossSessionPage } from '../common/boss_session_page.js';
 import { SEARCH_CANDIDATE_READER_SCRIPT, VALIDATE_SEARCH_SNAPSHOT_SCRIPT, cancelGreetCardDialog, closeSearchPoolOverlay, confirmGreetCardDialog, formatNoneDiagnostic, formatOverlayDiagnostic, readGreetCardDialog, renderGreetCardDialog, sanitizeDiagnosticText, selectGreetCardDialogJob, snapshotVisibleSearchPoolOverlays, validatedSearchSelectionScript, waitForSearchPoolPostClickOutcome, } from '../common/boss_greet_card_dialog.js';
+import { applyVueSearchFiltersAndKeyword, loadNextVueSearchPage, planVueSearchFilters, readVueSearchParams, selectVueSearchCity, selectVueSearchJob, } from './normal_search_vue.js';
 /** 点「畅聊卡」后等确认弹层出现**并渲染完**（职位列表是异步拉的）的最长时间 */
 const GREET_CARD_DIALOG_WAIT_MS = 12_000;
 const SEARCH_FRAME_READY_TIMEOUT_MS = 18_000;
@@ -2727,106 +2728,282 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                 };
             }
             /**
-             * 岗位：给了关键字就按关键字选，**没给就切「不限职位」**。
-             * 以前没给是「保持上次的岗位」——跨命令沿用上一次的状态，结果不可预测，
-             * 同一条命令跑两次可能搜的是两个池子。
+             * 优先走 Vue 直控（见 normal_search_vue.ts）：岗位/城市用组件方法一次切换，
+             * 过滤条件一次性写进 params$ 再配关键词只发 1 个 geeks.json；翻页走
+             * window.searchVue.nextPage()。找不到 Vue 驱动或包含 DOM 专属筛选项时回退原流程。
              */
-            const selectedJob = await prepareNormalSearchJob(page, frame, jobKw);
-            const expectedJob = selectedJob.label;
-            frame = selectedJob.frame;
-            /**
-             * 清空上一轮残留的筛选条件，**再**按本次参数重设。
-             * 不清的话「这次怎么只有 3 个人」永远得靠猜是不是上次的条件还挂着。
-             * 必须在设条件之前——它会把学历 / 院校 / 其他筛选一起归零。
-             */
-            await resetNormalSearchFilters(frame, page);
-            frame = await settleNormalSearchFrame(page, { job: expectedJob });
-            await assertNormalSearchFiltersClear(frame);
-            // 顺序固定：岗位 → 清空 → 城市 → 学历 → 院校 → 其他筛选 → 关键词。
-            // 筛选条件都在关键词之前落定，否则先搜后筛会多打一次列表请求。
-            if (city) {
-                await selectNormalSearchCity(frame, city);
-                frame = await settleNormalSearchFrame(page, { job: expectedJob, city });
-            }
-            if (degree) {
-                await selectNormalSearchDegree(frame, degree);
-            }
-            if (degreeRange) {
-                const { min, max } = parseRangeArg(degreeRange);
-                await selectNormalSearchDegreeRange(page, frame, min, max);
-            }
-            if (schools.length > 0) {
-                await selectNormalSearchSchools(frame, schools);
-            }
-            if (exp) {
-                await selectNormalSearchExp(frame, exp);
-            }
-            if (expRange) {
-                const { min, max } = parseRangeArg(expRange);
-                await selectNormalSearchExpRange(page, frame, min, max);
-            }
-            if (age) {
-                await selectNormalSearchAge(frame, age);
-            }
-            if (ageRange) {
-                const { min, max } = parseRangeArg(ageRange);
-                await selectNormalSearchAgeRange(frame, min, max);
-            }
-            if (status.length > 0) {
-                await selectNormalSearchStatus(frame, status);
-            }
-            if (jobHop) {
-                await selectNormalSearchJobHop(frame, jobHop);
-            }
-            if (active) {
-                await selectNormalSearchActive(frame, active);
-            }
-            if (gender) {
-                await selectNormalSearchGender(frame, gender);
-            }
-            if (salary) {
-                await selectNormalSearchSalary(frame, salary);
-            }
-            if (viewed14d) {
-                await selectNormalSearchViewed14d(frame);
-            }
-            if (majors.length > 0) {
-                await selectNormalSearchMajors(frame, majors);
-            }
-            const result = await runKeywordSearch(page, frame, kw, { job: expectedJob, ...(city ? { city } : {}) });
-            frame = await settleNormalSearchFrame(page, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, 'results');
-            let candidateIds = result.candidateIds;
+            let expectedJob = '';
+            let candidateIds = [];
             let hasMore = false;
             let paginationMode = 'none';
-            if (targetPage > 1) {
-                const paged = await gotoSearchResultPage(page, frame, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, targetPage, result.candidateIds);
-                frame = paged.frame;
-                candidateIds = paged.candidateIds;
-                hasMore = paged.hasMore;
-                paginationMode = paged.paginationMode;
-            }
-            else {
-                const pagination = await readSearchPagination(frame);
-                if (pagination.mode === 'ambiguous') {
-                    throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定分页方式。');
+            let currentKeyword = kw;
+            let currentJob = '';
+            let currentCity = '';
+            let currentDegree = '';
+            let currentSchools = [];
+            let currentExp = '';
+            let currentAge = '';
+            let others = [];
+            let currentViewed14d = false;
+            let vueUsed = false;
+            const vuePlan = schools.length === 0 && status.length === 0 && !jobHop && majors.length === 0
+                ? planVueSearchFilters({ degree, degreeRange, exp, expRange, age, ageRange, active, gender, salary, viewed14d })
+                : null;
+            if (vuePlan) {
+                const jobPick = await selectVueSearchJob(page, frame, jobKw);
+                if (jobPick.available) {
+                    if (!jobPick.ok) {
+                        if (jobPick.reason === 'ambiguous') {
+                            throw new Error(`岗位关键词命中多人选项，请使用完整职位名称：${(jobPick.availableJobs ?? []).join('｜')}`);
+                        }
+                        if (jobPick.reason === 'not_found') {
+                            throw new Error(`未找到匹配岗位“${jobKw}”。可选岗位：${(jobPick.availableJobs ?? []).join('｜') || '（空）'}`);
+                        }
+                        throw new Error('未找到常规搜索岗位下拉选项（.job-name）。');
+                    }
+                    expectedJob = jobPick.label ?? '';
+                    selectedSearchJobs.set(page, { label: expectedJob, id: jobPick.id ?? '' });
+                    let cityCodeForEcho;
+                    if (city) {
+                        const cityPick = await selectVueSearchCity(page, frame, city, {
+                            cityCode: jobPick.cityCode,
+                            cityName: jobPick.cityName,
+                        });
+                        if (cityPick.available && cityPick.ok) {
+                            cityCodeForEcho = cityPick.code;
+                        }
+                        else {
+                            // 岗位城市 ≠ 目标城市时拿不到 cityCode，沿用 DOM 城市联想（只此一次）。
+                            await selectNormalSearchCity(frame, city);
+                            frame = await settleNormalSearchFrame(page, { job: expectedJob, city });
+                        }
+                    }
+                    const applied = await applyVueSearchFiltersAndKeyword(page, frame, vuePlan, {
+                        keyword: kw,
+                        jobId: jobPick.id ?? '',
+                        cityCode: cityCodeForEcho,
+                    });
+                    if (applied.available) {
+                        vueUsed = true;
+                        candidateIds = applied.ids;
+                        await waitForSearchIdsApplied(page, candidateIds);
+                        frame = await settleNormalSearchFrame(page, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, 'results');
+                        const vueState = await readVueSearchParams(frame);
+                        const stateMismatches = [];
+                        const sameNumberArray = (actual, want) => Array.isArray(actual) && actual.length === want.length && actual.every((value, index) => value === want[index]);
+                        if (!vueState) {
+                            stateMismatches.push('Vue 搜索状态不可读');
+                        }
+                        else {
+                            if (vueState.jobId !== (jobPick.id ?? ''))
+                                stateMismatches.push(`岗位ID 期望 ${jobPick.id || '（空）'} 实际 ${vueState.jobId}`);
+                            if (vueState.keywords !== kw)
+                                stateMismatches.push(`关键词 期望 ${kw} 实际 ${vueState.keywords}`);
+                            if (!sameNumberArray(vueState.degree, vuePlan.params.degree))
+                                stateMismatches.push(`学历 期望 ${vuePlan.params.degree.join(',')} 实际 ${vueState.degree.join(',')}`);
+                            if (!sameNumberArray(vueState.experience, vuePlan.params.experience))
+                                stateMismatches.push(`经验 期望 ${vuePlan.params.experience.join(',')} 实际 ${vueState.experience.join(',')}`);
+                            if (!sameNumberArray(vueState.salary, vuePlan.params.salary))
+                                stateMismatches.push(`薪资 期望 ${vuePlan.params.salary.join(',')} 实际 ${vueState.salary.join(',')}`);
+                            if (!sameNumberArray(vueState.age, vuePlan.params.age))
+                                stateMismatches.push(`年龄 期望 ${vuePlan.params.age.join(',')} 实际 ${vueState.age.join(',')}`);
+                            if (vueState.gender !== vuePlan.params.gender)
+                                stateMismatches.push(`性别 期望 ${vuePlan.params.gender} 实际 ${vueState.gender}`);
+                            if (vueState.activeness !== vuePlan.params.activeness)
+                                stateMismatches.push(`活跃度 期望 ${vuePlan.params.activeness} 实际 ${vueState.activeness}`);
+                            if (vueState.viewResume !== vuePlan.params.viewResume)
+                                stateMismatches.push(`过滤近14天查看 期望 ${vuePlan.params.viewResume} 实际 ${vueState.viewResume}`);
+                        }
+                        if (stateMismatches.length > 0) {
+                            throw new Error(`搜索条件未按预期生效：${stateMismatches.join('；')}；停止搜索。`);
+                        }
+                        let finalFrame = frame;
+                        if (targetPage > 1) {
+                            const initialPagination = await readSearchPagination(finalFrame);
+                            if (initialPagination.mode === 'ambiguous') {
+                                throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定分页方式。');
+                            }
+                            if (initialPagination.mode === 'load-more') {
+                                let currentPage = 1;
+                                let ids = [...candidateIds];
+                                while (currentPage < targetPage) {
+                                    const nextPage = currentPage + 1;
+                                    const pagination = await readSearchPagination(finalFrame);
+                                    if (pagination.mode === 'ambiguous') {
+                                        throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定分页方式。');
+                                    }
+                                    if (pagination.mode !== 'load-more') {
+                                        throw new Error(`第 ${nextPage} 页不可用；平台没有更多可加载结果。`);
+                                    }
+                                    if (!pagination.loadMoreAvailable) {
+                                        throw new Error(`第 ${nextPage} 页不可用；平台没有更多可加载结果。`);
+                                    }
+                                    const loaded = await loadNextVueSearchPage(page, finalFrame, {
+                                        keyword: kw,
+                                        jobId: jobPick.id ?? '',
+                                        page: nextPage,
+                                    });
+                                    if (!loaded.available)
+                                        throw new Error('搜索页 Vue 列表驱动在翻页时不可用；停止翻页。');
+                                    const seen = new Set(ids);
+                                    if (loaded.ids.some((id) => seen.has(id))) {
+                                        throw new Error(`第 ${nextPage} 页结果包含已加载候选人ID；停止翻页。`);
+                                    }
+                                    ids = [...ids, ...loaded.ids];
+                                    await waitForSearchIdsApplied(page, ids);
+                                    finalFrame = await settleNormalSearchFrame(page, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, 'results');
+                                    currentPage = nextPage;
+                                    if (currentPage < targetPage)
+                                        await sleepRandom(800, 1500);
+                                }
+                                candidateIds = ids;
+                                const finalPagination = await readSearchPagination(finalFrame);
+                                paginationMode = 'load-more';
+                                hasMore = finalPagination.mode === 'load-more' && finalPagination.loadMoreAvailable;
+                            }
+                            else {
+                                const paged = await gotoSearchResultPage(page, finalFrame, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, targetPage, candidateIds);
+                                finalFrame = paged.frame;
+                                candidateIds = paged.candidateIds;
+                                hasMore = paged.hasMore;
+                                paginationMode = paged.paginationMode;
+                            }
+                        }
+                        else {
+                            const pagination = await readSearchPagination(finalFrame);
+                            if (pagination.mode === 'ambiguous') {
+                                throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定分页方式。');
+                            }
+                            paginationMode = pagination.mode;
+                            hasMore = paginationMode === 'load-more'
+                                ? pagination.loadMoreAvailable
+                                : paginationMode === 'numbered' ? (pagination.last !== null ? pagination.last > 1 : false) : false;
+                        }
+                        frame = finalFrame;
+                        currentKeyword = kw;
+                        currentJob = expectedJob;
+                        const vueCityName = (vueState?.cityName ?? '').trim();
+                        currentCity = vueCityName === '城市' ? '' : vueCityName;
+                        currentDegree = vuePlan.display.degree;
+                        currentExp = vuePlan.display.exp;
+                        currentAge = vuePlan.display.age;
+                        others = vuePlan.display.others;
+                        currentViewed14d = vueState?.viewResume === 1;
+                        currentSchools = [];
+                    }
                 }
-                paginationMode = pagination.mode;
-                hasMore = paginationMode === 'load-more'
-                    ? pagination.loadMoreAvailable
-                    : paginationMode === 'numbered' ? (pagination.last !== null ? pagination.last > 1 : false) : false;
             }
-            // 回显一律读页面实时状态，不打入参——见 readSelectedDegree 的注释。
-            const [currentKeyword, currentJob, currentCity, currentDegree, currentSchools, currentExp, currentAge, others, currentViewed14d,] = await Promise.all([
-                readNormalSearchKeyword(frame),
-                readCurrentSearchJob(frame),
-                readSelectedCity(frame),
-                readSelectedDegree(frame),
-                readSelectedSchools(frame),
-                readSelectedExp(frame),
-                readSelectedAge(frame),
-                readOtherFilters(frame),
-                readSelectedViewed14d(frame),
-            ]);
+            if (!vueUsed) {
+                /**
+                 * 岗位：给了关键字就按关键字选，**没给就切「不限职位」**。
+                 * 以前没给是「保持上次的岗位」——跨命令沿用上一次的状态，结果不可预测，
+                 * 同一条命令跑两次可能搜的是两个池子。
+                 */
+                const selectedJob = await prepareNormalSearchJob(page, frame, jobKw);
+                expectedJob = selectedJob.label;
+                frame = selectedJob.frame;
+                /**
+                 * 清空上一轮残留的筛选条件，**再**按本次参数重设。
+                 * 不清的话「这次怎么只有 3 个人」永远得靠猜是不是上次的条件还挂着。
+                 * 必须在设条件之前——它会把学历 / 院校 / 其他筛选一起归零。
+                 */
+                await resetNormalSearchFilters(frame, page);
+                frame = await settleNormalSearchFrame(page, { job: expectedJob });
+                await assertNormalSearchFiltersClear(frame);
+                // 顺序固定：岗位 → 清空 → 城市 → 学历 → 院校 → 其他筛选 → 关键词。
+                // 筛选条件都在关键词之前落定，否则先搜后筛会多打一次列表请求。
+                if (city) {
+                    await selectNormalSearchCity(frame, city);
+                    frame = await settleNormalSearchFrame(page, { job: expectedJob, city });
+                }
+                if (degree) {
+                    await selectNormalSearchDegree(frame, degree);
+                }
+                if (degreeRange) {
+                    const { min, max } = parseRangeArg(degreeRange);
+                    await selectNormalSearchDegreeRange(page, frame, min, max);
+                }
+                if (schools.length > 0) {
+                    await selectNormalSearchSchools(frame, schools);
+                }
+                if (exp) {
+                    await selectNormalSearchExp(frame, exp);
+                }
+                if (expRange) {
+                    const { min, max } = parseRangeArg(expRange);
+                    await selectNormalSearchExpRange(page, frame, min, max);
+                }
+                if (age) {
+                    await selectNormalSearchAge(frame, age);
+                }
+                if (ageRange) {
+                    const { min, max } = parseRangeArg(ageRange);
+                    await selectNormalSearchAgeRange(frame, min, max);
+                }
+                if (status.length > 0) {
+                    await selectNormalSearchStatus(frame, status);
+                }
+                if (jobHop) {
+                    await selectNormalSearchJobHop(frame, jobHop);
+                }
+                if (active) {
+                    await selectNormalSearchActive(frame, active);
+                }
+                if (gender) {
+                    await selectNormalSearchGender(frame, gender);
+                }
+                if (salary) {
+                    await selectNormalSearchSalary(frame, salary);
+                }
+                if (viewed14d) {
+                    await selectNormalSearchViewed14d(frame);
+                }
+                if (majors.length > 0) {
+                    await selectNormalSearchMajors(frame, majors);
+                }
+                const result = await runKeywordSearch(page, frame, kw, { job: expectedJob, ...(city ? { city } : {}) });
+                frame = await settleNormalSearchFrame(page, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, 'results');
+                candidateIds = result.candidateIds;
+                if (targetPage > 1) {
+                    const paged = await gotoSearchResultPage(page, frame, { job: expectedJob, keyword: kw, ...(city ? { city } : {}) }, targetPage, result.candidateIds);
+                    frame = paged.frame;
+                    candidateIds = paged.candidateIds;
+                    hasMore = paged.hasMore;
+                    paginationMode = paged.paginationMode;
+                }
+                else {
+                    const pagination = await readSearchPagination(frame);
+                    if (pagination.mode === 'ambiguous') {
+                        throw new Error('搜索页同时存在页码分页和点击加载更多控件；无法确定分页方式。');
+                    }
+                    paginationMode = pagination.mode;
+                    hasMore = paginationMode === 'load-more'
+                        ? pagination.loadMoreAvailable
+                        : paginationMode === 'numbered' ? (pagination.last !== null ? pagination.last > 1 : false) : false;
+                }
+                // 回显一律读页面实时状态，不打入参——见 readSelectedDegree 的注释。
+                [
+                    currentKeyword,
+                    currentJob,
+                    currentCity,
+                    currentDegree,
+                    currentSchools,
+                    currentExp,
+                    currentAge,
+                    others,
+                    currentViewed14d,
+                ] = await Promise.all([
+                    readNormalSearchKeyword(frame),
+                    readCurrentSearchJob(frame),
+                    readSelectedCity(frame),
+                    readSelectedDegree(frame),
+                    readSelectedSchools(frame),
+                    readSelectedExp(frame),
+                    readSelectedAge(frame),
+                    readOtherFilters(frame),
+                    readSelectedViewed14d(frame),
+                ]);
+            }
             if (currentJob !== expectedJob || (kw && currentKeyword !== kw) || (city && currentCity !== city)) {
                 throw new Error('读取结果时搜索条件已变化；未创建搜索快照。');
             }

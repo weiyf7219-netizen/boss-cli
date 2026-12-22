@@ -71,3 +71,157 @@ test('BOSS 搜索薪资：区间/以上/以下映射到页面档位，越界报�
   assert.throws(() => normalizeNormalSearchSalaryInput('55K'), /不支持/);
   assert.throws(() => normalizeNormalSearchSalaryInput('30-20K'), /下限/);
 });
+
+import {
+  buildVueSearchEchoExpectations,
+  describeVueEchoMismatches,
+  planVueSearchFilters,
+} from '../dist/toolset/normal_search_vue.js';
+
+test('Vue 直控筛选映射：预设 + 自定义区间 + 回显文案', () => {
+  const plan = planVueSearchFilters({
+    degree: '本科及以上',
+    degreeRange: '',
+    exp: '',
+    expRange: '1-10+',
+    age: '',
+    ageRange: '16-38',
+    active: '近一个月活跃',
+    gender: '男',
+    salary: { low: 18, high: 30 },
+    viewed14d: true,
+  });
+  assert.ok(plan);
+  assert.deepEqual(plan.params, {
+    degree: [203, 201],
+    experience: [1, 11],
+    salary: [18, 30],
+    age: [16, 38],
+    gender: 1,
+    activeness: 5,
+    viewResume: 1,
+  });
+  assert.deepEqual(plan.display, {
+    degree: '本科及以上',
+    exp: '1年-10年以上（自定义）',
+    age: '16岁-38岁（自定义）',
+    others: ['性别：男', '牛人活跃度：近一个月活跃', '薪资：18K-30K'],
+  });
+  assert.deepEqual(buildVueSearchEchoExpectations(plan), {
+    degree: '203,201',
+    experience: '1,11',
+    salary: '18,30',
+    age: '16,38',
+    gender: '1',
+    activeness: '5',
+    viewResume: '1',
+  });
+});
+
+test('Vue 直控筛选映射：不限/预设年龄/自定义学历与年龄上限', () => {
+  const plan = planVueSearchFilters({
+    degree: '不限',
+    degreeRange: '',
+    exp: '不限',
+    expRange: '',
+    age: '25-30',
+    ageRange: '',
+    active: '',
+    gender: '女',
+    salary: { low: 20, high: -1 },
+    viewed14d: false,
+  });
+  assert.ok(plan);
+  assert.deepEqual(plan.params, {
+    degree: [201, 201],
+    experience: [-1, -1],
+    salary: [20, -1],
+    age: [25, 30],
+    gender: 0,
+    activeness: 0,
+    viewResume: 0,
+  });
+  assert.deepEqual(plan.display, {
+    degree: '',
+    exp: '',
+    age: '25-30',
+    others: ['性别：女', '薪资：20K-不限'],
+  });
+
+  const ranges = planVueSearchFilters({
+    degree: '',
+    degreeRange: '大专-博士',
+    exp: '',
+    expRange: '应届-3',
+    age: '',
+    ageRange: '40-46+',
+    active: '今日活跃',
+    gender: '',
+    salary: null,
+    viewed14d: true,
+  });
+  assert.ok(ranges);
+  assert.deepEqual(ranges.params.degree, [202, 205]);
+  assert.deepEqual(ranges.params.experience, [-3, 3]);
+  assert.deepEqual(ranges.params.age, [40, 10000]);
+  assert.equal(ranges.display.degree, '大专-博士（自定义）');
+  assert.equal(ranges.display.exp, '在校/应届-3年（自定义）');
+  assert.equal(ranges.display.age, '40岁-46岁+（自定义）');
+});
+
+test('Vue 直控筛选映射：不支持或非法的组合交给 DOM 回退或报错', () => {
+  const base = {
+    degree: '',
+    degreeRange: '',
+    exp: '',
+    expRange: '',
+    age: '',
+    ageRange: '',
+    active: '',
+    gender: '',
+    salary: null,
+    viewed14d: false,
+  };
+  assert.equal(planVueSearchFilters({ ...base, exp: '3-5年' }), null);
+  assert.equal(planVueSearchFilters({ ...base, degree: '统招本科' }), null);
+  assert.equal(planVueSearchFilters({ ...base, age: '99-100' }), null);
+  assert.equal(planVueSearchFilters({ ...base, active: '昨天活跃' }), null);
+  assert.throws(() => planVueSearchFilters({ ...base, degreeRange: '博士-大专' }), /比上限/);
+  assert.throws(() => planVueSearchFilters({ ...base, expRange: '20-30' }), /经验区间只认/);
+  assert.throws(() => planVueSearchFilters({ ...base, ageRange: '10-20' }), /年龄区间只认/);
+});
+
+test('Vue 直控请求回显校验：缺项或值不符必须报出来', () => {
+  const plan = planVueSearchFilters({
+    degree: '本科及以上',
+    degreeRange: '',
+    exp: '',
+    expRange: '1-10+',
+    age: '',
+    ageRange: '16-38',
+    active: '近一个月活跃',
+    gender: '男',
+    salary: { low: 18, high: 30 },
+    viewed14d: true,
+  });
+  assert.ok(plan);
+  const expected = {
+    ...buildVueSearchEchoExpectations(plan),
+    keywords: '基站 RRU 硬件工程师',
+    jobId: 'abc',
+    page: '1',
+    city: '101280600',
+  };
+  const good = {
+    ...expected,
+    viewResume: '1',
+  };
+  assert.deepEqual(describeVueEchoMismatches(expected, good), []);
+  const bad = { ...good, viewResume: '0', gender: '-1' };
+  delete bad.age;
+  const mismatches = describeVueEchoMismatches(expected, bad);
+  assert.equal(mismatches.length, 3);
+  assert.ok(mismatches.some((line) => line.includes('viewResume')));
+  assert.ok(mismatches.some((line) => line.includes('gender')));
+  assert.ok(mismatches.some((line) => line.includes('age') && line.includes('缺失')));
+});

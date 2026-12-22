@@ -35,6 +35,7 @@ const browserTiming = { sleepRandom: async () => {}, RESUME_PREVIEW_OPEN_GAP_MS:
 const searchApi = await loadSource('toolset/normal-search.ts', {
   'node:crypto': { randomUUID }, 'puppeteer-core': { TimeoutError }, '../browser/index.js': browserTiming,
   '../common/boss_session_page.js': {}, '../common/boss_greet_card_dialog.js': dialog,
+  './normal_search_vue.js': {},
 });
 const cardsApi = await loadSource('toolset/recommend.ts', {
   'node:crypto': { randomUUID }, 'puppeteer-core': { TimeoutError }, '../browser/index.js': browserTiming,

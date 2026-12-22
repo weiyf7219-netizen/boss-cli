@@ -12,6 +12,10 @@
 - `boss search` 新增 `--gender`（不限/男/女）与 `--salary`（月薪区间，双列下拉，如 20-30K / 20K以上 / 30K以下）。
 - `boss recommend` 新增 `--gender` 与 `--salary`（平台固定档位：3K以下 / 3-5K / 5-10K / 10-20K / 20-50K / 50K以上）。
 
+### 改进
+
+- `boss search` 优先直接驱动搜索页的 Vue 状态：岗位/城市走组件方法，筛选一次性写入后与关键词合并成 1 个结果请求；`--page` 复用列表调用 `nextPage()` 逐页加载，不再逐页重设筛选/拖滑块。请求回显必须与本次筛选一致（含 `--hide-viewed-14d` 的 `viewResume=1`），否则报错不建快照；找不到 Vue 状态或使用 DOM 专属筛选时回退原流程。
+
 ### 修复
 
 - `boss preview` 在线简历空壳：启动参数补 `CalculateNativeWinOcclusion` 到 `--disable-features`（窗口被遮挡/锁屏时 canvas 停止绘制）；就绪判定改为检查 canvas 是否真有已绘制像素；空壳时拉前台重试一次。
