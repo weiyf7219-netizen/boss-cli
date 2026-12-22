@@ -81,6 +81,23 @@ export declare function normalizeNormalSearchAgeInput(raw?: string): {
  * 认不出的值原样传给页面选择函数，由它报错并列出平台实际选项。
  */
 export declare function normalizeNormalSearchActiveInput(raw?: string): string;
+/** BOSS 搜索「性别」下拉：不限 / 男 / 女（实测隐藏值 -1 / 1 / 0）。 */
+export declare const NORMAL_SEARCH_GENDER_LABELS: readonly ["不限", "男", "女"];
+export declare function normalizeNormalSearchGenderInput(raw?: string): string;
+/**
+ * BOSS 搜索「薪资区间」双列下拉的可选档位，单位 K（月薪）。
+ * 实测 `configDataList`：不限 + 1K..50K 逐 K + 60/70/80/90/100/150/200K；`-1` 表示不限。
+ */
+export declare const NORMAL_SEARCH_SALARY_STEPS: readonly number[];
+export type NormalSearchSalaryRange = {
+    low: number;
+    high: number;
+};
+/**
+ * 把计划/岗位档案风格的薪资要求转成搜索页下拉的 [low, high]；`不限` 返回 null。
+ * 只认页面实际档位，不在档位内直接报错（不猜近似档位）。
+ */
+export declare function normalizeNormalSearchSalaryInput(raw?: string): NormalSearchSalaryRange | null;
 type NormalSearchCandidate = {
     candidateId: string;
     name: string;
@@ -242,6 +259,13 @@ export declare function selectNormalSearchJobHop(frame: Frame, label: string): P
  * 选项文案由平台下发，只接受完全匹配；选错时把平台当前可选项原样列出。
  */
 export declare function selectNormalSearchActive(frame: Frame, label: string): Promise<string>;
+/** 性别：`.more-filter-container` 里的下拉（placeholder="性别"）；选项 不限 / 男 / 女。 */
+export declare function selectNormalSearchGender(frame: Frame, label: string): Promise<string>;
+/**
+ * 搜索页「薪资区间」双列下拉：第一列选下限、第二列选上限（`-1` →「不限」）。
+ * 菜单由 `.double-select-flip` 点击打开（点容器本身不触发）；点击 body 关闭。
+ */
+export declare function selectNormalSearchSalary(frame: Frame, range: NormalSearchSalaryRange): Promise<string>;
 /**
  * 「过滤近14天查看」平台筛选项：页面有两个版本之一（顶部 chip 按钮 / 更多筛选里的 checkbox），
  * 都用 ka="search_change_view_resume" 标记。只读取并与该元素交互，不按文案猜。
@@ -355,6 +379,10 @@ export type NormalSearchOptions = {
     jobHop?: string;
     /** 牛人活跃度，单选；传平台下拉里的完整文案（如「今日活跃」） */
     active?: string;
+    /** 性别，单选：不限 / 男 / 女 */
+    gender?: string;
+    /** 薪资区间（月薪 K），如 20-30K / 20K-30K / 20K以上 / 30K以下；只认页面档位 */
+    salary?: string;
     /** 平台「过滤近14天查看」 */
     viewed14d?: boolean;
     /** 专业，可多选，最多 10 个 */

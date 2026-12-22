@@ -160,10 +160,11 @@ function printHelp() {
       BOSS 蓝领约面单人流程；默认 dry-run，显式 --confirm 才写；提交前校验上下文/重复/额度，提交后回读面试邀请并发送固定通知；首版无 batch
   boss jd <name>
       读取指定职位 JD，缓存到 ~/.boss-cli/jd/ 下的 .md；命中已有缓存时直接返回，不访问职位页
-  boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
+  boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
       进入推荐页并读取推荐列表；带岗位关键字时先在岗位下拉中模糊匹配并切换
       --all  滚动加载到平台末页（不设人数上限）；--limit 同时作为加载目标和输出上限
       --degree / --exp / --age / --active  平台筛选：学历 / 经验 / 年龄 / 活跃度（会打开并提交推荐页「筛选」面板）
+      --gender / --salary  平台筛选：性别（不限 / 男 / 女）、薪资待遇（单选固定档位：3K以下 / 3-5K / 5-10K / 10-20K / 20-50K / 50K以上）
       --greetable / --unviewed / --no-history  客户端筛选：仅可打招呼 / 仅未看过 / 仅无同事沟通
       --hide-viewed-14d / --hide-viewed  平台筛选「近期没有看过=近14天没有」＋客户端仅未看过
       输出仍按“常规推荐 / 打招呼产生的推荐”两组展示；序号是平台列表原始序号
@@ -171,7 +172,7 @@ function printHelp() {
               [--degree <学历>|--degree-range <下限-上限>]
               [--exp <经验要求>|--exp-range <下限-上限>]
               [--age <年龄要求>|--age-range <下限-上限>]
-              [--status <求职状态>] [--job-hop <跳槽频率>] [--active <活跃度>] [--hide-viewed-14d] [--major <专业>] [--page <页码>]
+              [--status <求职状态>] [--job-hop <跳槽频率>] [--active <活跃度>] [--gender <性别>] [--salary <薪资区间>] [--hide-viewed-14d] [--major <专业>] [--page <页码>]
       点击侧栏进入「搜索」页，不用goto重载；提供关键词才执行查询并输出经验证的结果
       无关键词仅进入表单并清旧快照，不应用岗位/筛选参数、不复用页面旧结果
       有关键词时先检查并清除旧筛选，再按参数重设；无残留不重复点击清空
@@ -197,6 +198,9 @@ function printHelp() {
       --job-hop 跳槽频率，单选：5年少于3份 / 时间≥1年（≥ 可以写成 >=）
       --active  牛人活跃度，单选；支持平台完整文案或计划写法（如 30天内活跃 → 近一个月活跃、
                 本周活跃 → 近一周活跃、近3日活跃 → 3日内活跃）；选错会列出平台当前可选值，不会替你猜
+      --gender  性别，单选：不限 / 男 / 女
+      --salary  薪资区间（月薪 K）：「薪资区间」双列下拉；支持 20-30K / 20K-30K / 20K以上 / 30K以下 / 不限；
+                只认平台档位（1K-50K 逐 K，60/70/80/90/100/150/200K），不在档位内报错并列出可选值
       --major   专业，可多选用逗号分隔，最多 10 个；只认完全匹配（如「计算机科学与技术」）
       --hide-viewed-14d  平台「过滤近14天查看」筛选项；无该控件时直接报错，不静默忽略
       --page    结果页码，1-based（默认 1）；兼容页码分页与“点击加载更多”
@@ -697,7 +701,7 @@ export async function executeCommand(argv) {
     }
     if (cmd === 'search') {
         const { rest, opts, flags } = parseOpts(tail);
-        const usage = '❌ 用法: search [关键词] [--job <岗位关键字>] [--city <城市>] [--degree <学历>|--degree-range <下限-上限>] [--school <院校要求,逗号分隔>] [--exp <经验要求>|--exp-range <下限-上限>] [--age <年龄要求>|--age-range <下限-上限>] [--status <求职状态,逗号分隔>] [--job-hop <跳槽频率>] [--active <牛人活跃度>] [--hide-viewed-14d] [--major <专业,逗号分隔>] [--page <页码>] [--json|--envelope]';
+        const usage = '❌ 用法: search [关键词] [--job <岗位关键字>] [--city <城市>] [--degree <学历>|--degree-range <下限-上限>] [--school <院校要求,逗号分隔>] [--exp <经验要求>|--exp-range <下限-上限>] [--age <年龄要求>|--age-range <下限-上限>] [--status <求职状态,逗号分隔>] [--job-hop <跳槽频率>] [--active <牛人活跃度>] [--gender <性别>] [--salary <薪资区间>] [--hide-viewed-14d] [--major <专业,逗号分隔>] [--page <页码>] [--json|--envelope]';
         const badFlags = Array.from(flags).filter((f) => f !== 'json' && f !== 'envelope' && f !== 'hide-viewed-14d');
         if (badFlags.length > 0) {
             die(usage);
@@ -715,6 +719,8 @@ export async function executeCommand(argv) {
             'status',
             'job-hop',
             'active',
+            'gender',
+            'salary',
             'major',
             'page',
         ]);
@@ -746,6 +752,8 @@ export async function executeCommand(argv) {
             status: parseFilterLabels(opts.status),
             jobHop: opts['job-hop']?.trim() || undefined,
             active: opts.active?.trim() || undefined,
+            gender: opts.gender?.trim() || undefined,
+            salary: opts.salary?.trim() || undefined,
             viewed14d: flags.has('hide-viewed-14d'),
             majors: parseFilterLabels(opts.major),
             page,
@@ -816,7 +824,7 @@ export async function executeCommand(argv) {
     }
     if (cmd === 'recommend') {
         const { rest, opts, flags } = parseOpts(tail);
-        const usage = '❌ 用法: recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]';
+        const usage = '❌ 用法: recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]';
         if (rest[0] === 'preview') {
             die('❌ 请改用: boss preview <姓名>（已不再使用 recommend preview）');
         }
@@ -824,7 +832,7 @@ export async function executeCommand(argv) {
         const badFlags = Array.from(flags).filter((flag) => !allowedFlags.has(flag));
         if (badFlags.length > 0)
             die(usage);
-        const allowedOpts = new Set(['limit', 'degree', 'exp', 'age', 'active']);
+        const allowedOpts = new Set(['limit', 'degree', 'exp', 'age', 'active', 'gender', 'salary']);
         const extraOpts = Object.keys(opts).filter((key) => !allowedOpts.has(key));
         if (extraOpts.length > 0)
             die(usage);
@@ -840,7 +848,7 @@ export async function executeCommand(argv) {
         const jobKeyword = rest.join(' ').trim();
         const viewed14d = flags.has('hide-viewed-14d') || flags.has('hide-viewed');
         const filterOptions = {};
-        for (const key of ['degree', 'exp', 'age', 'active']) {
+        for (const key of ['degree', 'exp', 'age', 'active', 'gender', 'salary']) {
             const value = opts[key]?.trim();
             if (value)
                 filterOptions[key] = value;

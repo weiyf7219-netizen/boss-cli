@@ -461,6 +461,28 @@ export const LAUNCH_ARGS_ALLOW_ALL_CORS = [
   '--allow-running-insecure-content',
 ] as const;
 
+/**
+ * 默认禁用列表里补上的 Chromium 特性：窗口被其它窗口遮挡 / 桌面锁屏时，
+ * Chrome 的 native occlusion 判定会停止绘制该窗口（`--disable-backgrounding-occluded-windows`
+ * 只能保住定时器，挡不住原生遮挡判定）。在线简历是 canvas 像素渲染，
+ * 一旦停止出帧，截图就只剩水印壳（`boss preview` 空壳的根因之一）。
+ */
+export const DISABLE_FEATURES_FOR_CANVAS_PAINT = ['CalculateNativeWinOcclusion'] as const;
+
+/** 把特性合并进已有的 `--disable-features=` 参数（puppeteer.defaultArgs 已带一份，不能新起一个）。 */
+export function mergeDisableFeatures(args: readonly string[], features: readonly string[]): string[] {
+  const prefix = '--disable-features=';
+  const index = args.findIndex((a) => a.startsWith(prefix));
+  const out = [...args];
+  if (index < 0) {
+    out.push(`${prefix}${features.join(',')}`);
+    return out;
+  }
+  const existing = args[index]!.slice(prefix.length).split(',').map((s) => s.trim()).filter(Boolean);
+  out[index] = `${prefix}${[...new Set([...existing, ...features])].join(',')}`;
+  return out;
+}
+
 export type ConnectBrowserOptions = {
   /** 用于启动本机 Chrome/Edge */
   executablePath?: string;
@@ -574,6 +596,8 @@ export async function connectBrowser(options: ConnectBrowserOptions = {}): Promi
       args: userArgs,
     })
     .filter((a) => a !== '--enable-automation' && a !== 'about:blank' && a !== 'data:,');
+
+  chromeArgs = mergeDisableFeatures(chromeArgs, DISABLE_FEATURES_FOR_CANVAS_PAINT);
 
   if (!chromeArgs.some((a) => a.startsWith('--remote-debugging-'))) {
     chromeArgs.push(`--remote-debugging-port=${REMOTE_DEBUGGING_PORT}`);

@@ -167,19 +167,50 @@ export function normalizeRecommendActiveFilter(raw) {
     }
     throw new Error(`BOSS 推荐活跃度筛选不支持「${token}」。可选：不限｜${RECOMMEND_ACTIVE_LABELS.join('｜')}（也支持 近30日活跃→本月活跃）`);
 }
+const RECOMMEND_GENDER_LABELS = ['男', '女'];
+/** 推荐页「性别」选单：不限 / 男 / 女；不限返回 null。 */
+export function normalizeRecommendGenderFilter(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return null;
+    const compact = token.replace(/\s+/g, '');
+    const aliases = { 不限: '不限', 男: '男', 男性: '男', 女: '女', 女性: '女' };
+    const normalized = aliases[compact];
+    if (!normalized) {
+        throw new Error(`BOSS 推荐性别筛选不支持「${token}」。可选：不限｜${RECOMMEND_GENDER_LABELS.join('｜')}`);
+    }
+    return normalized === '不限' ? null : normalized;
+}
+const RECOMMEND_SALARY_LABELS = ['3K以下', '3-5K', '5-10K', '10-20K', '20-50K', '50K以上'];
+/** 推荐页「薪资待遇[单选]」：只接受平台固定档位文案；无法精确匹配直接报错列出可选值。 */
+export function normalizeRecommendSalaryFilter(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return null;
+    const compact = token.replace(/\s+/g, '').replace(/[－–—]/g, '-').replace(/k/gi, 'K');
+    if (compact === '不限')
+        return null;
+    if (RECOMMEND_SALARY_LABELS.includes(compact))
+        return compact;
+    throw new Error(`BOSS 推荐薪资待遇筛选不支持「${token}」。可选：不限｜${RECOMMEND_SALARY_LABELS.join('｜')}`);
+}
 export function buildRecommendFilterSelection(options) {
     const degree = normalizeRecommendDegreeFilter(options.degree);
     const experience = normalizeRecommendExperienceFilter(options.exp);
     const age = normalizeRecommendAgeFilter(options.age);
     const active = normalizeRecommendActiveFilter(options.active);
+    const gender = normalizeRecommendGenderFilter(options.gender);
+    const salary = normalizeRecommendSalaryFilter(options.salary);
     const viewed14d = Boolean(options.viewed14d);
     return {
         degree,
         experience,
         age,
         active,
+        gender,
+        salary,
         viewed14d,
-        hasAny: degree.length > 0 || experience.length > 0 || age !== null || active !== null || viewed14d,
+        hasAny: degree.length > 0 || experience.length > 0 || age !== null || active !== null || gender !== null || salary !== null || viewed14d,
     };
 }
 function recommendFilterNotes(selection) {
@@ -192,6 +223,10 @@ function recommendFilterNotes(selection) {
         notes.push(`年龄=${selection.age[0]}-${selection.age[1] === RECOMMEND_AGE_UNLIMITED ? '不限' : selection.age[1]}`);
     if (selection.active)
         notes.push(`活跃度=${selection.active}`);
+    if (selection.gender)
+        notes.push(`性别=${selection.gender}`);
+    if (selection.salary)
+        notes.push(`薪资待遇=${selection.salary}`);
     if (selection.viewed14d)
         notes.push('近期没有看过=近14天没有');
     return notes;
@@ -352,6 +387,10 @@ async function applyRecommendFilters(frame, selection) {
         await selectRecommendOptions(frame, '经验要求', selection.experience);
     if (selection.active)
         await selectRecommendOptions(frame, '活跃度[单选]', [selection.active]);
+    if (selection.gender)
+        await selectRecommendOptions(frame, '性别', [selection.gender]);
+    if (selection.salary)
+        await selectRecommendOptions(frame, '薪资待遇[单选]', [selection.salary]);
     if (selection.viewed14d)
         await selectRecommendOptions(frame, '近期没有看过', ['近14天没有']);
     const confirmed = (await frame.evaluate(`(() => {

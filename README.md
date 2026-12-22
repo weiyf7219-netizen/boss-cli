@@ -194,7 +194,7 @@ boss shutdown
 | `boss list [--unread] [--all|--limit <数量>] [--tab <分类>] [--json|--envelope]` | 读取全部或未读聊天列表；`--json/--envelope` 返回结构化列表 |
 | `boss chat <姓名> [--strict] [--json|--envelope]` | 打开已有会话，默认包含匹配，`--strict` 精确匹配；输出摘要和当前已加载消息；`--json/--envelope` 输出结构化会话摘要（candidateReplyCount / hasIncomingHumanMessage / hasOutgoingMessage / lastIncomingMessages / lastOutgoingMessages / recentMessages） |
 | `boss chat [姓名] --index <序号> [--unread] [--strict] [--json|--envelope]` | 按聊天列表序号打开会话，提供姓名时同时校验姓名；支持结构化输出 |
-| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出；`--degree/--exp/--age/--active` 配置推荐页「筛选」面板（支持 `本科及以上`、`3年及以上`、`40岁及以下` 等映射）；`--hide-viewed-14d` 同时设置平台「近期没有看过=近14天没有」与客户端未看过过滤；`--greetable/--unviewed/--no-history` 为客户端筛选 |
+| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出；`--degree/--exp/--age/--active/--gender/--salary` 配置推荐页「筛选」面板（`--gender` 不限/男/女；`--salary` 为固定档位 3K以下/3-5K/5-10K/10-20K/20-50K/50K以上；支持 `本科及以上`、`3年及以上`、`40岁及以下` 等映射）；`--hide-viewed-14d` 同时设置平台「近期没有看过=近14天没有」与客户端未看过过滤；`--greetable/--unviewed/--no-history` 为客户端筛选 |
 | `boss search [关键词] [筛选参数] [--hide-viewed-14d] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--hide-viewed-14d` 使用平台「过滤近14天查看」筛选；`--page` 按平台分页前进（兼容页码分页与点击加载更多），`--json`/`--envelope` 输出结构化数据 |
 | `boss capabilities` | 输出机器可读的能力清单（筛选生效方式、分页、稳定 ID、退出码） |
 | `boss preview <姓名>` / `boss preview [姓名] --index <序号>` | 从当前推荐或搜索快照定位唯一候选人，预览在线简历并保存截图，消耗平台查看额度 |
@@ -270,7 +270,7 @@ boss recommend "硬件工程师" --degree "本科及以上" --exp "3年及以上
 boss recommend "硬件工程师" --greetable --no-history  # 只保留可打招呼、无同事沟通的人（客户端）
 ```
 
-- `--degree` / `--exp` / `--age` / `--active` 会打开推荐页「筛选」面板、清除旧筛选后设置并点击「确定」；支持按计划/岗位档案常见写法映射：`本科及以上` 展开为 本科+硕士+博士，`3年及以上` 展开为 3-5年+5-10年+10年以上，`40岁及以下` 设为年龄滑块 16-40，`近30日活跃` 映射为 `本月活跃`。
+- `--degree` / `--exp` / `--age` / `--active` / `--gender` / `--salary` 会打开推荐页「筛选」面板、清除旧筛选后设置并点击「确定」；`--gender` 取 不限/男/女，`--salary` 只认平台固定档位（3K以下 / 3-5K / 5-10K / 10-20K / 20-50K / 50K以上，无法精确对应时报错并列出可选值）；支持按计划/岗位档案常见写法映射：`本科及以上` 展开为 本科+硕士+博士，`3年及以上` 展开为 3-5年+5-10年+10年以上，`40岁及以下` 设为年龄滑块 16-40，`近30日活跃` 映射为 `本月活跃`。
 - `--hide-viewed-14d`（同 `--hide-viewed`）会设置平台「近期没有看过=近14天没有」，同时保留客户端仅未看过过滤；`--unviewed` 仍只是客户端筛选。
 - `--greetable` / `--unviewed` / `--no-history` 是客户端筛选；输出里的序号仍是平台列表原始序号，可直接给 `preview --index` / `greet --index` 使用。
 - `boss search --hide-viewed-14d` 对应平台「过滤近14天查看」筛选项，由平台服务端生效；推荐页和搜索页页面没有对应控件时直接报错，不静默忽略。
@@ -319,6 +319,8 @@ boss greet-batch --job "硬件工程师" --limit 3 --execute  # 实际点击 3 �
 | `--status <求职状态>` | 离职-随时到岗、在职-暂不考虑、在职-考虑机会、在职-月内到岗。可多选 |
 | `--job-hop <跳槽频率>` | 5年少于3份、时间≥1年。单选，`≥` 可写成 `>=` |
 | `--active <活跃度>` | 牛人活跃度，单选。支持平台完整文案或计划写法，如 `30天内活跃` → `近一个月活跃`、`本周活跃` → `近一周活跃`、`近3日活跃` → `3日内活跃`；不匹配时直接报错并列出平台当前可选值，不会猜近似项 |
+| `--gender <性别>` | 性别，单选：`不限` / `男` / `女` |
+| `--salary <薪资区间>` | 月薪区间（K），走页面「薪资区间」双列下拉：`20-30K` / `20K-30K` / `20K以上` / `30K以下` / `不限`；只认平台档位（1K-50K 逐 K、60/70/80/90/100/150/200K），不在档位内报错并列出可选值 |
 | `--major <专业>` | 专业名必须完全匹配，如 `计算机科学与技术`。可多选，最多 10 个 |
 
 多选值用半角或全角逗号分隔，含空格的参数值用引号包裹。
@@ -398,6 +400,8 @@ boss search "TypeScript" --city 深圳
 该错误表示截图检查发现疑似只有水印、缺少正文的 PNG。CLI 会报错并保留图片供检查，不应把该图片当作有效简历。
 
 先打开输出路径确认正文。若错误同时提示有多个可见简历面板，可以关闭残留面板，或用 `boss shutdown` 重启浏览器，再重新查询目标。按需预览，避免逐人批量消耗查看额度。
+
+浏览器启动参数已关闭 Chromium 的 `CalculateNativeWinOcclusion`（窗口被遮挡/锁屏时停止绘制 canvas），且预览在空壳时会自动拉前台重试一次；这些对已启动的浏览器不生效——旧浏览器请先 `boss shutdown` 再执行预览。
 
 ## 源码开发与发布
 

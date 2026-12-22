@@ -89,3 +89,14 @@ test('像素数为 0 时不判空壳（拿不到 boundingBox 由调用方另行�
     assert.equal(classifyResumeCaptureDensity(0, 0).verdict, 'ok');
   });
 });
+
+test('mergeDisableFeatures 合并进已有的 --disable-features 参数而不是新起一个', async () => {
+  const { mergeDisableFeatures } = await import('../dist/browser/cdp_browser.js');
+  const args = ['--foo', '--disable-features=Translate,BackForwardCache', '--bar'];
+  const out = mergeDisableFeatures(args, ['CalculateNativeWinOcclusion']);
+  assert.ok(out.includes('--disable-features=Translate,BackForwardCache,CalculateNativeWinOcclusion'));
+  assert.equal(out.filter((a) => a.startsWith('--disable-features=')).length, 1);
+  assert.equal(out.length, args.length);
+  const none = mergeDisableFeatures(['--foo'], ['X']);
+  assert.deepEqual(none, ['--foo', '--disable-features=X']);
+});

@@ -6,6 +6,8 @@ import {
   normalizeNormalSearchAgeInput,
   normalizeNormalSearchDegreeInput,
   normalizeNormalSearchExpInput,
+  normalizeNormalSearchGenderInput,
+  normalizeNormalSearchSalaryInput,
 } from '../dist/toolset/normal-search.js';
 
 test('BOSS 搜索学历：计划写法自动落到预设或滑块区间', () => {
@@ -46,4 +48,26 @@ test('BOSS 搜索活跃度：计划写法自动映射到平台下拉完整文案
   assert.equal(normalizeNormalSearchActiveInput('今日活跃'), '今日活跃');
   assert.equal(normalizeNormalSearchActiveInput('近3日活跃'), '3日内活跃');
   assert.equal(normalizeNormalSearchActiveInput('平台没有的写法'), '平台没有的写法');
+});
+
+test('BOSS 搜索性别：只接受 不限/男/女', () => {
+  assert.equal(normalizeNormalSearchGenderInput('男'), '男');
+  assert.equal(normalizeNormalSearchGenderInput('女性'), '女');
+  assert.equal(normalizeNormalSearchGenderInput('不限'), '不限');
+  assert.equal(normalizeNormalSearchGenderInput(''), '');
+  assert.throws(() => normalizeNormalSearchGenderInput('未知'), /不支持/);
+});
+
+test('BOSS 搜索薪资：区间/以上/以下映射到页面档位，越界报错', () => {
+  assert.deepEqual(normalizeNormalSearchSalaryInput('20-30K'), { low: 20, high: 30 });
+  assert.deepEqual(normalizeNormalSearchSalaryInput('20K-30K'), { low: 20, high: 30 });
+  assert.deepEqual(normalizeNormalSearchSalaryInput('22-30'), { low: 22, high: 30 });
+  assert.deepEqual(normalizeNormalSearchSalaryInput('20K以上'), { low: 20, high: -1 });
+  assert.deepEqual(normalizeNormalSearchSalaryInput('30K以下'), { low: -1, high: 30 });
+  assert.deepEqual(normalizeNormalSearchSalaryInput('20-不限'), { low: 20, high: -1 });
+  assert.equal(normalizeNormalSearchSalaryInput('不限'), null);
+  assert.equal(normalizeNormalSearchSalaryInput(''), null);
+  assert.throws(() => normalizeNormalSearchSalaryInput('35.5K'), /不支持/);
+  assert.throws(() => normalizeNormalSearchSalaryInput('55K'), /不支持/);
+  assert.throws(() => normalizeNormalSearchSalaryInput('30-20K'), /下限/);
 });

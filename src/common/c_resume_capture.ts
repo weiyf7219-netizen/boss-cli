@@ -155,8 +155,10 @@ export async function findVisibleCResumeIframeHandle(page: Page): Promise<Elemen
 
 /**
  * 三态就绪判定：`not-ready` / `shell`（挂载好了但只有水印壳）/ `content`（正文已绘制）。
- * 正文是 canvas 像素渲染，`innerText` 常为 0 字，只看 `scrollHeight` 时空壳页也会判成就绪，
- * 故再要求「足够大的绘制面（canvas / img）或可读文本」作为正文的强信号。
+ * 正文是 canvas 像素渲染，`innerText` 常为 0 字，只看 `scrollHeight` 时空壳页也会判成就绪。
+ * 画布元素在还没绘制时就已经有大尺寸（实测 1548×1494、像素全透明），
+ * 所以不能只看 `width * height`：把 canvas 缩采样到 24×24 查有无已绘制像素，
+ * 有才算 content；读不到像素（跨域/tainted）才退回面积启发式。
  */
 const C_RESUME_READY_STATE_SCRIPT = `(() => {
   const body = document.body;
@@ -165,15 +167,44 @@ const C_RESUME_READY_STATE_SCRIPT = `(() => {
   const contentHeight = Math.max(body?.scrollHeight || 0, doc?.scrollHeight || 0);
   if (!readyStateOk || contentHeight <= 100) return "not-ready";
   var paintedArea = 0;
+  var canvasArea = 0;
   var nodes = document.querySelectorAll("canvas, img");
   for (var i = 0; i < nodes.length; i++) {
     var n = nodes[i];
     var w = n.width || n.clientWidth || 0;
     var h = n.height || n.clientHeight || 0;
     paintedArea += w * h;
+    if (n.tagName === "CANVAS") canvasArea += w * h;
   }
   var textLen = (body && body.innerText ? body.innerText : "").replace(/\\s+/g, "").length;
-  return paintedArea > 120000 || textLen > 80 ? "content" : "shell";
+  var hasDrawnCanvas = false;
+  var pixelCheckUnknown = false;
+  var canvases = document.querySelectorAll("canvas");
+  for (var ci = 0; ci < canvases.length; ci++) {
+    var cv = canvases[ci];
+    if (!cv.width || !cv.height) continue;
+    try {
+      var tiny = document.createElement("canvas");
+      tiny.width = 24; tiny.height = 24;
+      var tctx = tiny.getContext("2d");
+      if (!tctx) { pixelCheckUnknown = true; continue; }
+      tctx.drawImage(cv, 0, 0, 24, 24);
+      var px = tctx.getImageData(0, 0, 24, 24).data;
+      var colored = 0;
+      for (var p = 0; p < px.length; p += 4) {
+        if (px[p + 3] !== 0 && (px[p] < 245 || px[p + 1] < 245 || px[p + 2] < 245)) colored++;
+      }
+      if (colored >= 3) { hasDrawnCanvas = true; break; }
+    } catch (e) {
+      pixelCheckUnknown = true;
+    }
+  }
+  if (hasDrawnCanvas || textLen > 80) return "content";
+  if (pixelCheckUnknown) {
+    var nonCanvasArea = paintedArea - canvasArea;
+    if (nonCanvasArea > 120000 || (canvases.length === 0 && paintedArea > 120000)) return "content";
+  }
+  return "shell";
 })()`;
 
 /**

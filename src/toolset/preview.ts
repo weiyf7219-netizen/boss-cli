@@ -55,64 +55,88 @@ export async function runPreview(options: PreviewOptions): Promise<string> {
   }
   try {
     return await withBossSessionPage((page) => withWindowVisible(page, async () => {
-      const url = page.url();
-      let jobLine: string;
-      let savedOriginal: Awaited<ReturnType<typeof snapshotBossPageViewport>>;
-      let selected: { name: string; index?: number };
-
-      if (isBossChatAiFormUrl(url)) {
-        if (index !== undefined) {
-          throw new Error('旧深度搜索页不支持 --index；未导航或点击。');
+      const openCandidate = async () => {
+        const url = page.url();
+        if (isBossChatAiFormUrl(url)) {
+          if (index !== undefined) {
+            throw new Error('旧深度搜索页不支持 --index；未导航或点击。');
+          }
+          await ensureInDeepSearchPage(page);
+          const label = await readAiFormSelectedJobLabel(page);
+          const savedOriginal = await snapshotBossPageViewport(page);
+          const opened = await openDeepSearchResumePreview(page, target);
+          if (!opened) throw new Error('未在列表中找到该候选人，或点击未能打开简历预览。');
+          return { jobLine: `当前岗位：${label}`, savedOriginal, selected: { name: target } as { name: string; index?: number } };
         }
-        await ensureInDeepSearchPage(page);
-        const label = await readAiFormSelectedJobLabel(page);
-        jobLine = `当前岗位：${label}`;
-        savedOriginal = await snapshotBossPageViewport(page);
-        const opened = await openDeepSearchResumePreview(page, target);
-        if (!opened) throw new Error('未在列表中找到该候选人，或点击未能打开简历预览。');
-        selected = { name: target };
-      } else if (isBossChatRecommendUrl(url)) {
-        const frame = await assertRecommendPageReadyForPreview(page);
-        jobLine = '当前岗位：当前推荐列表';
-        savedOriginal = await snapshotBossPageViewport(page);
-        selected = await openRecommendResumePreview(frame, target, index);
-      } else if (isBossChatSearchUrl(url)) {
-        const frame = await assertNormalSearchPageReadyForPreview(page);
-        const label = await readNormalSearchSelectedJobLabel(frame);
-        jobLine = `当前岗位：${label}`;
-        savedOriginal = await snapshotBossPageViewport(page);
-        selected = await openNormalSearchResumePreview(frame, target, index);
-      } else {
+        if (isBossChatRecommendUrl(url)) {
+          const frame = await assertRecommendPageReadyForPreview(page);
+          const savedOriginal = await snapshotBossPageViewport(page);
+          const selected = await openRecommendResumePreview(frame, target, index);
+          return { jobLine: '当前岗位：当前推荐列表', savedOriginal, selected };
+        }
+        if (isBossChatSearchUrl(url)) {
+          const frame = await assertNormalSearchPageReadyForPreview(page);
+          const label = await readNormalSearchSelectedJobLabel(frame);
+          const savedOriginal = await snapshotBossPageViewport(page);
+          const selected = await openNormalSearchResumePreview(frame, target, index);
+          return { jobLine: `当前岗位：${label}`, savedOriginal, selected };
+        }
         throw new Error('当前不在推荐列表页、深度搜索页或常规搜索页，无法预览候选人。');
-      }
+      };
 
-      const outcome = await waitForCResumeIframeOrPaywall(page, ONLINE_RESUME_IFRAME_WAIT_MAX_MS);
-      if (outcome !== 'iframe') {
-        const paywall = await describeBossPaywallPopupIfPresent(page);
-        await closeBossPaywallPopupIfPresent(page);
-        if (paywall) {
-          throw new Error(paywall);
+      // 空壳（只有水印/正文未绘制）时重试一次：把窗口拉到前台再等一会，
+      // 规避窗口被遮挡 / 后台节流导致的 canvas 不重绘（启动参数已关掉原生遮挡判定）。
+      const MAX_ATTEMPTS = 2;
+      let jobLine = '';
+      let targetLabel = '';
+      let absPath = '';
+      let capture: Awaited<ReturnType<typeof captureCResumeIframeToFile>> | null = null;
+
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+        const opened = await openCandidate();
+        const { savedOriginal, selected } = opened;
+        jobLine = opened.jobLine;
+        targetLabel = selected.index === undefined ? selected.name : `#${selected.index} ${selected.name}`;
+
+        const outcome = await waitForCResumeIframeOrPaywall(page, ONLINE_RESUME_IFRAME_WAIT_MAX_MS);
+        if (outcome !== 'iframe') {
+          const paywall = await describeBossPaywallPopupIfPresent(page);
+          await closeBossPaywallPopupIfPresent(page);
+          if (paywall) {
+            throw new Error(paywall);
+          }
+          throw new Error('点击后未出现在线简历 iframe（c-resume）。');
         }
-        throw new Error('点击后未出现在线简历 iframe（c-resume）。');
-      }
-      const ready = await waitForVisibleCResumeIframeReady(page);
-      if (!ready) {
-        throw new Error('在线简历 iframe 已出现，但内容未在预期时间内渲染完成。');
-      }
-      ensureAppDataLayout();
-      const targetLabel = selected.index === undefined ? selected.name : `#${selected.index} ${selected.name}`;
-      const fileName = `preview-${safeResumeScreenshotFileBase(targetLabel)}-${Date.now()}.png`;
-      const absPath = join(RESUME_SCREENSHOTS_DIR, fileName);
+        const ready = await waitForVisibleCResumeIframeReady(page);
+        if (!ready) {
+          throw new Error('在线简历 iframe 已出现，但内容未在预期时间内渲染完成。');
+        }
+        ensureAppDataLayout();
+        const fileName = `preview-${safeResumeScreenshotFileBase(targetLabel)}-${Date.now()}.png`;
+        absPath = join(RESUME_SCREENSHOTS_DIR, fileName);
 
-      const capture = await captureCResumeIframeToFile(page, savedOriginal, absPath);
-      if (!capture.ok) {
+        capture = await captureCResumeIframeToFile(page, savedOriginal, absPath);
+        if (capture.ok) {
+          break;
+        }
+        if (capture.blankShell && attempt < MAX_ATTEMPTS) {
+          await closeCResumePanel(page);
+          try {
+            await page.bringToFront();
+          } catch {
+            /* 拉前台失败不阻塞重试 */
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          continue;
+        }
         await closeCResumePanel(page);
         throw new Error(capture.detail ?? '在线简历 iframe 截图失败。');
       }
+      const finalCapture = capture!;
 
       const head = [jobLine, `目标：${targetLabel}`, `简历预览截图：${absPath}`, ''];
-      if (capture.detail) {
-        head.push(`⚠️ ${capture.detail}`, '');
+      if (finalCapture.detail) {
+        head.push(`⚠️ ${finalCapture.detail}`, '');
       }
 
       if (!isResumeOcrEnabled()) {

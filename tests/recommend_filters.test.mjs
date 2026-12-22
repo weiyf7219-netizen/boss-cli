@@ -7,6 +7,8 @@ import {
   normalizeRecommendAgeFilter,
   normalizeRecommendDegreeFilter,
   normalizeRecommendExperienceFilter,
+  normalizeRecommendGenderFilter,
+  normalizeRecommendSalaryFilter,
 } from '../dist/toolset/recommend.js';
 
 test('recommend degree filter: expands plan-style at-least values to platform options', () => {
@@ -63,4 +65,21 @@ test('recommend filter selection: hasAny reflects platform filters', () => {
   assert.deepEqual(selection.age, [16, 40]);
   assert.equal(selection.active, '本月活跃');
   assert.equal(selection.viewed14d, true);
+});
+
+test('recommend gender filter: 不限/男/女', () => {
+  assert.equal(normalizeRecommendGenderFilter('女'), '女');
+  assert.equal(normalizeRecommendGenderFilter('男性'), '男');
+  assert.equal(normalizeRecommendGenderFilter('不限'), null);
+  assert.equal(normalizeRecommendGenderFilter(''), null);
+  assert.throws(() => normalizeRecommendGenderFilter('未知'), /不支持/);
+});
+
+test('recommend salary filter: only fixed platform tiers', () => {
+  assert.equal(normalizeRecommendSalaryFilter('10-20K'), '10-20K');
+  assert.equal(normalizeRecommendSalaryFilter('3k以下'), '3K以下');
+  assert.equal(normalizeRecommendSalaryFilter('50K以上'), '50K以上');
+  assert.equal(normalizeRecommendSalaryFilter('不限'), null);
+  assert.equal(normalizeRecommendSalaryFilter(''), null);
+  assert.throws(() => normalizeRecommendSalaryFilter('22-30K'), /不支持/);
 });

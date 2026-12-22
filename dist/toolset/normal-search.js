@@ -303,6 +303,77 @@ export function normalizeNormalSearchActiveInput(raw) {
     };
     return aliases[compact] ?? token;
 }
+/** BOSS 搜索「性别」下拉：不限 / 男 / 女（实测隐藏值 -1 / 1 / 0）。 */
+export const NORMAL_SEARCH_GENDER_LABELS = ['不限', '男', '女'];
+export function normalizeNormalSearchGenderInput(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return '';
+    const compact = token.replace(/\s+/g, '');
+    const aliases = { 不限: '不限', 男: '男', 男性: '男', 女: '女', 女性: '女' };
+    const normalized = aliases[compact];
+    if (normalized)
+        return normalized;
+    throw new Error(`BOSS 搜索性别筛选不支持「${token}」。可选：不限｜男｜女`);
+}
+/**
+ * BOSS 搜索「薪资区间」双列下拉的可选档位，单位 K（月薪）。
+ * 实测 `configDataList`：不限 + 1K..50K 逐 K + 60/70/80/90/100/150/200K；`-1` 表示不限。
+ */
+export const NORMAL_SEARCH_SALARY_STEPS = [
+    -1,
+    ...Array.from({ length: 50 }, (_, i) => i + 1),
+    60, 70, 80, 90, 100, 150, 200,
+];
+/**
+ * 把计划/岗位档案风格的薪资要求转成搜索页下拉的 [low, high]；`不限` 返回 null。
+ * 只认页面实际档位，不在档位内直接报错（不猜近似档位）。
+ */
+export function normalizeNormalSearchSalaryInput(raw) {
+    const token = String(raw ?? '').trim();
+    if (!token)
+        return null;
+    const compact = token.replace(/\s+/g, '').replace(/月薪|薪资|薪/g, '').toUpperCase();
+    if (compact === '不限')
+        return null;
+    const steps = new Set(NORMAL_SEARCH_SALARY_STEPS);
+    const invalid = () => new Error(`BOSS 搜索薪资筛选不支持「${token}」。可选档位：不限｜1K-50K（逐 K）｜60K｜70K｜80K｜90K｜100K｜150K｜200K；支持写法 20-30K / 20K-30K / 20K以上 / 30K以下`);
+    const parseEnd = (part) => {
+        if (part === '不限')
+            return -1;
+        const m = part.match(/^(\d+)(?:K)?$/);
+        const value = m ? Number(m[1]) : NaN;
+        if (!Number.isInteger(value) || !steps.has(value))
+            throw invalid();
+        return value;
+    };
+    let low;
+    let high;
+    const range = compact.match(/^(不限|\d+K?)[-－~～至到](不限|\d+K?)$/);
+    const atLeast = compact.match(/^(\d+K?)(?:及以上|以上|\+)$/);
+    const atMost = compact.match(/^(\d+K?)(?:及以下|以下|以内)$/);
+    if (range) {
+        low = parseEnd(range[1]);
+        high = parseEnd(range[2]);
+    }
+    else if (atLeast) {
+        low = parseEnd(atLeast[1]);
+        high = -1;
+    }
+    else if (atMost) {
+        low = -1;
+        high = parseEnd(atMost[1]);
+    }
+    else {
+        throw invalid();
+    }
+    if (low === -1 && high === -1)
+        return null;
+    if (low !== -1 && high !== -1 && low > high) {
+        throw new Error(`BOSS 搜索薪资区间无效：「${token}」（下限 ${low}K 大于上限 ${high}K）。`);
+    }
+    return { low, high };
+}
 export function isBossChatSearchUrl(url) {
     try {
         const u = new URL(url);
@@ -1596,6 +1667,113 @@ export async function selectNormalSearchActive(frame, label) {
     await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
     return picked.label ?? target;
 }
+/** 性别：`.more-filter-container` 里的下拉（placeholder="性别"）；选项 不限 / 男 / 女。 */
+export async function selectNormalSearchGender(frame, label) {
+    const target = normalizeFilterLabel(label);
+    if (!target) {
+        return '';
+    }
+    const opened = await evalWithPanelRetry(frame, `(() => {
+      const wrap = document.querySelector('.more-filter-container input.ipt[placeholder="性别"]')?.closest(".dropdown-wrap");
+      if (!wrap) return { ok: false, reason: "no_root" };
+      const trigger = wrap.querySelector(".dropdown-select");
+      if (!(trigger instanceof HTMLElement)) return { ok: false, reason: "no_root" };
+      trigger.scrollIntoView({ block: "center", inline: "nearest" });
+      trigger.click();
+      return { ok: true };
+    })()`);
+    if (!opened.ok) {
+        throw new Error(`未找到「性别」筛选项，等了 ${FILTER_PANEL_TIMEOUT_MS / 1000}s。`);
+    }
+    await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+    const picked = (await frame.evaluate(`(() => {
+    const norm = (v) => (v ?? "").replace(/\\s+/g, "").trim();
+    const wrap = document.querySelector('.more-filter-container input.ipt[placeholder="性别"]')?.closest(".dropdown-wrap");
+    if (!wrap) return { ok: false, reason: "no_root" };
+    const options = Array.from(wrap.querySelectorAll(".dropdown-menu li"));
+    const want = norm(${JSON.stringify(target)});
+    const hit = options.find((el) => norm(el.textContent) === want);
+    if (!(hit instanceof HTMLElement)) {
+      return { ok: false, reason: "not_found", options: options.map((el) => norm(el.textContent)) };
+    }
+    hit.click();
+    return { ok: true, label: norm(hit.textContent) };
+  })()`));
+    if (!picked.ok) {
+        throw new Error(`性别没有「${target}」这一项。可选：${(picked.options ?? []).join('｜') || '（菜单未展开）'}`);
+    }
+    await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+    const shown = (await frame.evaluate(`(() => {
+    const wrap = document.querySelector('.more-filter-container input.ipt[placeholder="性别"]')?.closest(".dropdown-wrap");
+    return (wrap?.querySelector("span.ipt")?.textContent ?? "").replace(/\\s+/g, " ").trim();
+  })()`));
+    if (shown !== (picked.label ?? target)) {
+        throw new Error(`性别筛选未生效：期望「${target}」，页面显示「${shown || '无'}」。`);
+    }
+    return shown;
+}
+/**
+ * 搜索页「薪资区间」双列下拉：第一列选下限、第二列选上限（`-1` →「不限」）。
+ * 菜单由 `.double-select-flip` 点击打开（点容器本身不触发）；点击 body 关闭。
+ */
+export async function selectNormalSearchSalary(frame, range) {
+    const { low, high } = range;
+    if (low === -1 && high === -1)
+        return '';
+    const labelFor = (v) => (v === -1 ? '不限' : `${v}K`);
+    const opened = await evalWithPanelRetry(frame, `(() => {
+      const sc = document.querySelector(".salary-container");
+      if (!sc) return { ok: false, reason: "no_root" };
+      if (sc.querySelector(".dropdown-menu")) return { ok: true };
+      const flip = sc.querySelector(".double-select-flip");
+      if (!(flip instanceof HTMLElement)) return { ok: false, reason: "no_root" };
+      flip.scrollIntoView({ block: "center", inline: "nearest" });
+      flip.click();
+      return { ok: true };
+    })()`);
+    if (!opened.ok) {
+        throw new Error(`未找到「薪资区间」筛选项，等了 ${FILTER_PANEL_TIMEOUT_MS / 1000}s。`);
+    }
+    await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+    const pick = async (column, label) => {
+        const picked = (await frame.evaluate(`(() => {
+      const norm = (v) => (v ?? "").replace(/\\s+/g, "").trim();
+      const sc = document.querySelector(".salary-container");
+      const lists = sc ? sc.querySelectorAll(".dropdown-menu ul.options") : [];
+      const ul = lists[${column}];
+      if (!ul) return { ok: false, reason: "no_root" };
+      const options = Array.from(ul.querySelectorAll("li"));
+      const want = norm(${JSON.stringify(label)});
+      const hit = options.find((el) => norm(el.textContent) === want);
+      if (!(hit instanceof HTMLElement)) {
+        return { ok: false, reason: "not_found", options: options.map((el) => norm(el.textContent)) };
+      }
+      hit.click();
+      return { ok: true };
+    })()`));
+        if (!picked.ok) {
+            throw new Error(`薪资区间${column === 0 ? '下限' : '上限'}没有「${label}」这一项。可选：${(picked.options ?? []).join('｜') || '（菜单未展开）'}`);
+        }
+        await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+    };
+    await pick(0, labelFor(low));
+    await pick(1, labelFor(high));
+    await frame.evaluate(`(() => { document.body.click(); return true; })()`);
+    await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+    const applied = (await frame.evaluate(`(() => {
+    const sc = document.querySelector(".salary-container");
+    const vm = sc?.__vue__;
+    return { low: vm?.low ?? null, hight: vm?.hight ?? null, menuOpen: !!sc?.querySelector(".dropdown-menu") };
+  })()`));
+    if (applied.low !== low || applied.hight !== high) {
+        throw new Error(`薪资区间筛选未生效：期望 ${labelFor(low)}-${labelFor(high)}，页面读到 ${applied.low}-${applied.hight}。`);
+    }
+    if (applied.menuOpen) {
+        await frame.evaluate(`(() => { document.querySelector(".salary-container .double-select-flip")?.click(); return true; })()`);
+        await sleepRandom(FILTER_SETTLE_MS.min, FILTER_SETTLE_MS.max);
+    }
+    return `${labelFor(low)}-${labelFor(high)}`;
+}
 /**
  * 「过滤近14天查看」平台筛选项：页面有两个版本之一（顶部 chip 按钮 / 更多筛选里的 checkbox），
  * 都用 ka="search_change_view_resume" 标记。只读取并与该元素交互，不按文案猜。
@@ -2502,6 +2680,8 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
     const status = (opts.status ?? []).map((s) => s.trim()).filter(Boolean);
     const jobHop = (opts.jobHop ?? '').trim();
     const active = normalizeNormalSearchActiveInput((opts.active ?? '').trim());
+    const gender = normalizeNormalSearchGenderInput((opts.gender ?? '').trim());
+    const salary = normalizeNormalSearchSalaryInput((opts.salary ?? '').trim());
     const viewed14d = opts.viewed14d === true;
     const majors = (opts.majors ?? []).map((s) => s.trim()).filter(Boolean);
     const targetPage = Number(opts.page ?? 1);
@@ -2601,6 +2781,12 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
             if (active) {
                 await selectNormalSearchActive(frame, active);
             }
+            if (gender) {
+                await selectNormalSearchGender(frame, gender);
+            }
+            if (salary) {
+                await selectNormalSearchSalary(frame, salary);
+            }
             if (viewed14d) {
                 await selectNormalSearchViewed14d(frame);
             }
@@ -2675,6 +2861,8 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                 status,
                 jobHop,
                 active,
+                gender,
+                salary: (opts.salary ?? '').trim(),
                 viewed14d,
                 majors,
             };
@@ -2705,6 +2893,10 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
                 applied.push('job-hop');
             if (active)
                 applied.push('active');
+            if (gender)
+                applied.push('gender');
+            if (salary)
+                applied.push('salary');
             if (viewed14d)
                 applied.push('viewed-14d');
             if (majors.length > 0)

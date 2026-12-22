@@ -32,6 +32,10 @@ export type RecommendListOptions = {
     age?: string;
     /** 平台筛选：活跃度（如 本月活跃 / 近30日活跃） */
     active?: string;
+    /** 平台筛选：性别（不限 / 男 / 女） */
+    gender?: string;
+    /** 平台筛选：薪资待遇（固定档位：3K以下 / 3-5K / 5-10K / 10-20K / 20-50K / 50K以上） */
+    salary?: string;
     /** 平台筛选：近期没有看过=近14天没有（--hide-viewed-14d） */
     viewed14d?: boolean;
 };
@@ -40,6 +44,8 @@ export type RecommendFilterSelection = {
     experience: string[];
     age: [number, number] | null;
     active: string | null;
+    gender: string | null;
+    salary: string | null;
     viewed14d: boolean;
     hasAny: boolean;
 };
@@ -47,6 +53,10 @@ export declare function normalizeRecommendDegreeFilter(raw?: string): string[];
 export declare function normalizeRecommendExperienceFilter(raw?: string): string[];
 export declare function normalizeRecommendAgeFilter(raw?: string): [number, number] | null;
 export declare function normalizeRecommendActiveFilter(raw?: string): string | null;
+/** 推荐页「性别」选单：不限 / 男 / 女；不限返回 null。 */
+export declare function normalizeRecommendGenderFilter(raw?: string): string | null;
+/** 推荐页「薪资待遇[单选]」：只接受平台固定档位文案；无法精确匹配直接报错列出可选值。 */
+export declare function normalizeRecommendSalaryFilter(raw?: string): string | null;
 export declare function buildRecommendFilterSelection(options: RecommendListOptions): RecommendFilterSelection;
 export type CandidateListSource = 'recommend' | 'favorites';
 export type CandidateListSelection = {

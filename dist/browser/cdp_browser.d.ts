@@ -106,6 +106,15 @@ export declare function warnBreakawayUnavailable(cause: unknown): void;
 export declare const LAUNCH_ARGS_LESS_AUTOMATION: readonly ["--disable-infobars"];
 /** 仅用于本地调试：尽量放宽同源/CORS 限制，便于跨域 iframe/canvas 处理。 */
 export declare const LAUNCH_ARGS_ALLOW_ALL_CORS: readonly ["--disable-web-security", "--allow-running-insecure-content"];
+/**
+ * 默认禁用列表里补上的 Chromium 特性：窗口被其它窗口遮挡 / 桌面锁屏时，
+ * Chrome 的 native occlusion 判定会停止绘制该窗口（`--disable-backgrounding-occluded-windows`
+ * 只能保住定时器，挡不住原生遮挡判定）。在线简历是 canvas 像素渲染，
+ * 一旦停止出帧，截图就只剩水印壳（`boss preview` 空壳的根因之一）。
+ */
+export declare const DISABLE_FEATURES_FOR_CANVAS_PAINT: readonly ["CalculateNativeWinOcclusion"];
+/** 把特性合并进已有的 `--disable-features=` 参数（puppeteer.defaultArgs 已带一份，不能新起一个）。 */
+export declare function mergeDisableFeatures(args: readonly string[], features: readonly string[]): string[];
 export type ConnectBrowserOptions = {
     /** 用于启动本机 Chrome/Edge */
     executablePath?: string;
