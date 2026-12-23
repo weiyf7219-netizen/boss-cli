@@ -68,6 +68,7 @@ async function searchFixture() {
     '../browser/index.js': { sleepRandom: async () => {}, RESUME_PREVIEW_OPEN_GAP_MS: { min: 0, max: 0 } },
     '../common/boss_session_page.js': {},
     '../common/boss_greet_card_dialog.js': dialog,
+    '../common/c_resume_capture.js': { closeCResumePanel: async () => true },
     './normal_search_vue.js': {},
   });
   return { state, frame, api, window };
@@ -144,8 +145,22 @@ test('搜索预览滚动期间身份变化后零点击', async () => {
 });
 
 async function previewFixture(path, { capture = { ok: true }, ocrEnabled = false, ocrError } = {}) {
-  const state = { opens: [], deepNavigations: 0, captures: [] };
-  const page = { url: () => 'https://www.zhipin.com' + path };
+  const state = { opens: [], deepNavigations: 0, captures: [], captureOptions: [], closeCalls: 0, marker: null };
+  const page = {
+    url: () => 'https://www.zhipin.com' + path,
+    evaluate: async (script, ...args) => {
+      if (typeof script === 'function') return script(...args);
+      if (typeof script === 'string' && script.includes('delete window["__bossCliOpenDetail"]')) { state.marker = null; return true; }
+      if (typeof script === 'string' && script.includes('window["__bossCliOpenDetail"] =')) {
+        const body = script.slice(script.indexOf("= ") + 2);
+        const end = body.lastIndexOf("};");
+        if (end >= 0) state.marker = JSON.parse(body.slice(0, end + 1));
+        return true;
+      }
+      if (typeof script === 'string' && script.includes('resume-simple-box')) return 'detail-id-1';
+      return undefined;
+    },
+  };
   const api = await loadSource('../src/toolset/preview.ts', {
     'node:path': { join: (...parts) => parts.join('/') },
     '../browser/index.js': { withWindowVisible: async (_page, callback) => callback(), snapshotBossPageViewport: async () => ({ width: 1200, height: 800 }) },
@@ -153,8 +168,8 @@ async function previewFixture(path, { capture = { ok: true }, ocrEnabled = false
     '../common/boss_paywall_popup.js': { waitForCResumeIframeOrPaywall: async () => 'iframe' },
     '../common/c_resume_capture.js': {
       waitForVisibleCResumeIframeReady: async () => true,
-      captureCResumeIframeToFile: async (_page, _viewport, file) => { state.captures.push(file); return capture; },
-      closeCResumePanel: async () => true,
+      captureCResumeIframeToFile: async (_page, _viewport, file, options) => { state.captures.push(file); state.captureOptions.push(options); return capture; },
+      closeCResumePanel: async () => { state.closeCalls++; return true; },
       safeResumeScreenshotFileBase: value => value,
     },
     '../config.js': { ensureAppDataLayout() {}, RESUME_SCREENSHOTS_DIR: '/screenshots' },
@@ -233,4 +248,24 @@ test('旧深搜索引预览在任何导航或点击前拒绝', async () => {
   assert.equal(f.state.deepNavigations, 0);
   assert.deepEqual(f.state.opens, []);
   assert.deepEqual(f.state.captures, []);
+});
+
+test('preview --keep-open 保留详情弹层并为搜索页记下 favorite 复用标记', async () => {
+  const f = await previewFixture('/web/chat/search');
+  const result = await f.api.runPreview({ candidateTarget: '', candidateIndex: 2, keepOpen: true });
+  assert.equal(f.state.captureOptions[0].closePanel, false);
+  assert.match(result, /boss favorite/);
+  assert.equal(f.state.marker.source, 'search');
+  assert.equal(f.state.marker.name, '实际姓名');
+  assert.equal(f.state.marker.index, 2);
+  assert.equal(f.state.marker.encryptGeekId, 'detail-id-1');
+});
+
+test('preview --close 只关闭详情弹层，不打开新详情', async () => {
+  const f = await previewFixture('/web/chat/search');
+  const result = await f.api.runPreview({ candidateTarget: '', closeOnly: true });
+  assert.match(result, /已关闭/);
+  assert.equal(f.state.closeCalls, 1);
+  assert.deepEqual(f.state.opens, []);
+  await assert.rejects(f.api.runPreview({ candidateTarget: '张三', closeOnly: true }), /--close/);
 });

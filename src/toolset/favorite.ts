@@ -21,6 +21,76 @@ export type FavoriteCommand =
   | { kind: 'set'; candidateTarget: string; candidateIndex?: number; desired: 'saved' | 'unsaved' }
   | { kind: 'list' };
 
+const OPEN_DETAIL_MARKER_KEY = '__bossCliOpenDetail';
+const OPEN_DETAIL_MARKER_MAX_AGE_MS = 30 * 60 * 1000;
+
+type OpenSearchDetailMarker = {
+  source: 'search';
+  name: string;
+  index: number;
+  encryptGeekId: string;
+  createdAt: number;
+};
+
+async function readOpenSearchDetailMarker(page: Page): Promise<OpenSearchDetailMarker | null> {
+  try {
+    const raw = (await page.evaluate(`(() => {
+      const m = window["${OPEN_DETAIL_MARKER_KEY}"];
+      if (!m || typeof m !== "object") return null;
+      return { source: m.source, name: m.name, index: m.index, encryptGeekId: m.encryptGeekId, createdAt: m.createdAt };
+    })()`)) as Partial<OpenSearchDetailMarker> | null;
+    if (!raw || raw.source !== 'search' || typeof raw.name !== 'string' || typeof raw.encryptGeekId !== 'string' || !raw.encryptGeekId) return null;
+    if (typeof raw.createdAt !== 'number' || typeof raw.index !== 'number') return null;
+    const age = Date.now() - raw.createdAt;
+    if (age < 0 || age > OPEN_DETAIL_MARKER_MAX_AGE_MS) return null;
+    return raw as OpenSearchDetailMarker;
+  } catch {
+    return null;
+  }
+}
+
+function openDetailMarkerMatches(marker: OpenSearchDetailMarker, candidateTarget: string, candidateIndex?: number): boolean {
+  const loose = (value: string) => value.replace(/\s+/g, '').replace(/[*＊]/g, '').toLowerCase();
+  const target = candidateTarget.trim();
+  if (candidateIndex !== undefined) {
+    if (marker.index !== candidateIndex) return false;
+    if (target && !loose(marker.name).includes(loose(target))) return false;
+    return true;
+  }
+  return Boolean(target) && loose(marker.name).includes(loose(target));
+}
+
+async function hasMatchingOpenSearchDetail(page: Page, expectedId: string): Promise<boolean> {
+  try {
+    return (await page.evaluate(`(() => {
+      const visible = (el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        for (let node = el; node; node = node.parentElement) {
+          const style = window.getComputedStyle(node);
+          if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+        }
+        return true;
+      };
+      const boxes = Array.from(document.querySelectorAll(".resume-simple-box")).filter(visible);
+      if (boxes.length !== 1) return false;
+      const component = boxes[0].__vue__;
+      const id = component?.$props?.geekInfo?.encryptGeekId;
+      const value = component?.$props?.alreadyInterested;
+      const icon = boxes[0].querySelector(".like-icon-and-text > .like-icon");
+      const text = (icon?.parentElement?.querySelector(".btn-text")?.textContent ?? "").replace(/\\s+/g, " ").trim();
+      const current = value === 1 ? "saved" : value === 0 ? "unsaved" : null;
+      if (typeof id !== "string" || id !== ${JSON.stringify(expectedId)}) return false;
+      if (!current || !(icon instanceof HTMLElement) || !visible(icon)) return false;
+      if (icon.classList.contains("like-icon-active") !== (current === "saved")) return false;
+      if (text !== (current === "saved" ? "已收藏" : "收藏")) return false;
+      return true;
+    })()`)) as boolean;
+  } catch {
+    return false;
+  }
+}
+
 export async function runFavorite(command: FavoriteCommand): Promise<string> {
   if (command.kind === 'set') {
     if (command.candidateIndex !== undefined && (!Number.isSafeInteger(command.candidateIndex) || command.candidateIndex < 1)) {
@@ -34,11 +104,28 @@ export async function runFavorite(command: FavoriteCommand): Promise<string> {
     const url = new URL(page.url());
     const path = url.pathname.replace(/\/+$/, '');
     if (url.origin !== 'https://www.zhipin.com') throw new Error(`当前不在 Boss 主壳页，无法操作收藏。当前页面：${page.url()}`);
-    try {
-      if (!await closeCResumePanel(page)) throw new Error('未确认已有在线简历弹层关净。');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`已有在线简历弹层关闭失败：${message}；未打开新详情或导航。`, { cause: error });
+    let openDetailMarker: OpenSearchDetailMarker | null = null;
+    let reuseOpenDetail = false;
+    if (command.kind === 'set' && command.desired === 'saved') {
+      const marker = await readOpenSearchDetailMarker(page);
+      if (marker && openDetailMarkerMatches(marker, command.candidateTarget, command.candidateIndex)
+        && await hasMatchingOpenSearchDetail(page, marker.encryptGeekId)) {
+        openDetailMarker = marker;
+        reuseOpenDetail = true;
+      }
+    }
+    if (!reuseOpenDetail) {
+      try {
+        if (!await closeCResumePanel(page)) throw new Error('未确认已有在线简历弹层关净。');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`已有在线简历弹层关闭失败：${message}；未打开新详情或导航。`, { cause: error });
+      }
+      try {
+        await page.evaluate(`(() => { delete window["${OPEN_DETAIL_MARKER_KEY}"]; })()`);
+      } catch {
+        /* 忽略清理失败 */
+      }
     }
     if (command.kind === 'list') {
       if (!path.startsWith('/web/chat/')) throw new Error('请先在浏览器中完成登录，进入 Boss 主壳页。');
@@ -90,7 +177,13 @@ export async function runFavorite(command: FavoriteCommand): Promise<string> {
       let confirmationSourceScript: string;
       let searchDetail = false;
       const fromFavorites = path === '/web/chat/interaction';
-      if (isBossChatSearchUrl(page.url())) {
+      if (reuseOpenDetail && openDetailMarker) {
+        selected = { name: openDetailMarker.name, index: openDetailMarker.index };
+        context = page;
+        sourceScript = `const expectedId = ${JSON.stringify(openDetailMarker.encryptGeekId)};`;
+        confirmationSourceScript = sourceScript;
+        searchDetail = true;
+      } else if (isBossChatSearchUrl(page.url())) {
         const frame = await assertNormalSearchPageReadyForPreview(page);
         const selection = await openNormalSearchResumeDetail(frame, target, command.candidateIndex);
         selected = selection;
@@ -193,6 +286,11 @@ export async function runFavorite(command: FavoriteCommand): Promise<string> {
     } finally {
       try {
         if (!await closeCResumePanel(page)) throw new Error('在线简历弹层未确认关净。');
+        try {
+          await page.evaluate(`(() => { delete window["${OPEN_DETAIL_MARKER_KEY}"]; })()`);
+        } catch {
+          /* 忽略清理失败 */
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const detail = [confirmedResult, operationError?.message, `关闭在线简历弹层失败：${message}`].filter(Boolean).join('\n');

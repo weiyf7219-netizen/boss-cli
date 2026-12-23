@@ -212,12 +212,16 @@ function printHelp() {
       稳定候选人 ID 见 --json 的 candidates[].encryptGeekId；列表序号每次重排，不能跨命令使用，且只对应当前已加载列表
       最终验证当前可见搜索iframe及预期条件；geeks响应须匹配关键词/岗位、HTTP2xx且code0，候选人ID顺序与DOM一致后才创建快照
       隐藏/最小化时非动画DOM条件用100ms轮询；不改变用户窗口状态
-  boss preview <姓名> 或 boss preview [姓名] --index <序号>
+  boss preview <姓名> 或 boss preview [姓名] --index <序号> [--keep-open]
       直接预览在线简历，无须先打招呼或索要附件；须先运行 recommend 或带关键词的 search 加载当前列表
       须当前已在「推荐」(/web/chat/recommend) 或「常规搜索」(/web/chat/search)；不自动切换列表页
       --index 使用最近一次列表输出的 1-based 序号；同名须用序号，同时提供姓名时校验同一目标
       列表快照有效期15分钟；缺失、刷新、换序或资料变化会拒绝，请重新运行对应列表命令
       默认保存 PNG 并输出路径；OCR 默认关闭，不支持 --job；旧深搜页分支暂不可用
+      --keep-open 预览后不关详情弹层；仅常规搜索页支持，便于随后执行 boss favorite 直接收藏
+      若判定不合适，执行 boss preview --close 关闭弹层（下一条 search/preview/favorite 也会先关净）
+  boss preview --close
+      只关闭当前已打开的在线简历详情弹层，不打开新详情
       OCR 失败仍报错，并保留已保存 PNG 的绝对路径及失败原因
   boss favorite <姓名> 或 boss favorite [姓名] --index <序号> [--remove]
       根据当前页面从搜索、推荐或收藏列表的有效快照定位唯一候选人；不自动切页
@@ -804,8 +808,10 @@ export async function executeCommand(argv) {
     }
     if (cmd === 'preview') {
         const { rest, opts, flags } = parseOpts(tail);
-        if (flags.size > 0) {
-            die('❌ preview 不支持该 flag');
+        const allowedFlags = new Set(['keep-open', 'close']);
+        const badFlags = Array.from(flags).filter(flag => !allowedFlags.has(flag));
+        if (badFlags.length > 0) {
+            die(`❌ preview 不支持该 flag: --${badFlags[0]}`);
         }
         const unsupportedOpts = Object.keys(opts).filter((key) => key !== 'index');
         if (unsupportedOpts.length > 0) {
@@ -817,10 +823,20 @@ export async function executeCommand(argv) {
         if (candidateIndex !== undefined && (!Number.isSafeInteger(candidateIndex) || candidateIndex < 1)) {
             die(`❌ preview --index 必须是从 1 开始的整数，当前值: ${indexRaw}`);
         }
-        if (!candidateTarget && candidateIndex === undefined) {
-            die('❌ 用法: preview <姓名> 或 preview [姓名] --index <序号>');
+        const keepOpen = flags.has('keep-open');
+        const closeOnly = flags.has('close');
+        if (closeOnly && (candidateTarget || candidateIndex !== undefined || keepOpen)) {
+            die('❌ preview --close 不能与姓名、--index 或 --keep-open 同时使用。');
         }
-        return implPreview({ candidateTarget, candidateIndex });
+        if (!closeOnly && !candidateTarget && candidateIndex === undefined) {
+            die('❌ 用法: preview <姓名> 或 preview [姓名] --index <序号> [--keep-open]；或 preview --close');
+        }
+        return implPreview({
+            candidateTarget,
+            ...(candidateIndex !== undefined ? { candidateIndex } : {}),
+            ...(keepOpen ? { keepOpen: true } : {}),
+            ...(closeOnly ? { closeOnly: true } : {}),
+        });
     }
     if (cmd === 'recommend') {
         const { rest, opts, flags } = parseOpts(tail);

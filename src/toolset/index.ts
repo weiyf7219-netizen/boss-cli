@@ -209,6 +209,8 @@ export async function implRecommend(
 export async function implPreview(opts: {
   candidateTarget: string;
   candidateIndex?: number;
+  keepOpen?: boolean;
+  closeOnly?: boolean;
 }): Promise<string> {
   return runPreview(opts);
 }

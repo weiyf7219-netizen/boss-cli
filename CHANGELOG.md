@@ -9,6 +9,9 @@
 
 ### 新增
 
+- `boss preview` 新增 `--keep-open`：预览后不关闭详情弹层，并在常规搜索页记录详情标记；随后 `boss favorite` 直接复用该弹层完成收藏（不再依赖搜索快照，避免查看后被 `--hide-viewed-14d` 过滤导致收藏失败）。
+- `boss preview` 新增 `--close`：只关闭当前已打开的在线简历详情弹层，不预览新候选人。
+- `boss favorite` 优先复用 `preview --keep-open` 留下的搜索详情弹层：校验姓名/序号与详情平台 ID 一致后点击收藏；无标记或身份不一致时仍走原快照流程；`search` / `preview` / `favorite` 开始前会先关净残留弹层。
 - `boss search` 新增 `--gender`（不限/男/女）与 `--salary`（月薪区间，双列下拉，如 20-30K / 20K以上 / 30K以下）。
 - `boss recommend` 新增 `--gender` 与 `--salary`（平台固定档位：3K以下 / 3-5K / 5-10K / 10-20K / 20-50K / 50K以上）。
 

@@ -72,3 +72,21 @@ test('preview 无效定位参数在访问浏览器前拒绝', async () => {
     assert.deepEqual(f.calls, [], args.join(' '));
   }
 });
+
+
+test('preview --keep-open 传递保留弹层选项', async () => {
+  const f = fixture();
+  assert.equal(await f.execute(['preview', '张**', '--index=2', '--keep-open']), '预览完成');
+  assert.deepEqual(f.calls, [{ candidateTarget: '张**', candidateIndex: 2, keepOpen: true }]);
+});
+
+test('preview --close 只关闭弹层且不能夹带目标', async () => {
+  const f = fixture();
+  assert.equal(await f.execute(['preview', '--close']), '预览完成');
+  assert.deepEqual(f.calls, [{ candidateTarget: '', closeOnly: true }]);
+  for (const args of [['--close', '张三'], ['--close', '--keep-open'], ['--close', '--index', '1']]) {
+    const bad = fixture();
+    await assert.rejects(bad.execute(['preview', ...args]), /preview/);
+    assert.deepEqual(bad.calls, []);
+  }
+});

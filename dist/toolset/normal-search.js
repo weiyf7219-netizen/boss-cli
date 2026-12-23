@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { TimeoutError } from 'puppeteer-core';
 import { RESUME_PREVIEW_OPEN_GAP_MS, sleepRandom } from '../browser/index.js';
 import { withBossSessionPage } from '../common/boss_session_page.js';
+import { closeCResumePanel } from '../common/c_resume_capture.js';
 import { SEARCH_CANDIDATE_READER_SCRIPT, VALIDATE_SEARCH_SNAPSHOT_SCRIPT, cancelGreetCardDialog, closeSearchPoolOverlay, confirmGreetCardDialog, formatNoneDiagnostic, formatOverlayDiagnostic, readGreetCardDialog, renderGreetCardDialog, sanitizeDiagnosticText, selectGreetCardDialogJob, snapshotVisibleSearchPoolOverlays, validatedSearchSelectionScript, waitForSearchPoolPostClickOutcome, } from '../common/boss_greet_card_dialog.js';
 import { applyVueSearchFiltersAndKeyword, loadNextVueSearchPage, planVueSearchFilters, readVueSearchParams, selectVueSearchCity, selectVueSearchJob, } from './normal_search_vue.js';
 /** 点「畅聊卡」后等确认弹层出现**并渲染完**（职位列表是异步拉的）的最长时间 */
@@ -2694,6 +2695,16 @@ export async function runNormalSearch(opts = {}, withSessionPage = withBossSessi
     }
     try {
         return await withSessionPage(async (page) => {
+            // 上一轮 preview --keep-open 可能保留了详情弹层；搜索前先关净，避免遮挡/残留。
+            try {
+                if (!await closeCResumePanel(page))
+                    throw new Error('已有在线简历弹层未确认关净；未开始搜索。');
+                await page.evaluate(`(() => { delete window["__bossCliOpenDetail"]; })()`);
+            }
+            catch (error) {
+                if (error instanceof Error && error.message.includes('未确认关净'))
+                    throw error;
+            }
             await invalidateSearchSnapshots(page);
             let frame = await ensureInNormalSearchPage(page);
             if (!kw) {

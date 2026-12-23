@@ -35,6 +35,7 @@ const browserTiming = { sleepRandom: async () => {}, RESUME_PREVIEW_OPEN_GAP_MS:
 const searchApi = await loadSource('toolset/normal-search.ts', {
   'node:crypto': { randomUUID }, 'puppeteer-core': { TimeoutError }, '../browser/index.js': browserTiming,
   '../common/boss_session_page.js': {}, '../common/boss_greet_card_dialog.js': dialog,
+  '../common/c_resume_capture.js': { closeCResumePanel: async () => true },
   './normal_search_vue.js': {},
 });
 const cardsApi = await loadSource('toolset/recommend.ts', {
@@ -221,6 +222,29 @@ test('夹具动画帧停转且就绪延迟时仍完成收藏验证', options, as
   await f.seed();
   assert.match(await f.set(), /已收藏/);
   assert.deepEqual((await f.state()).favoriteClicks, ['candidate-2']);
+});
+
+test('搜索详情保持打开时 favorite 直接复用弹层，不再依赖搜索结果快照', options, async t => {
+  const f = await fixture(t, 'search');
+  // 模拟 preview --keep-open：打开详情后候选人已被 --hide-viewed-14d 过滤，旧快照已失效
+  await f.frame.evaluate('document.querySelectorAll(".geek-info-card")[1].querySelector(".name-label").click()');
+  await f.page.evaluate(`window.__bossCliOpenDetail = { source: 'search', name: '张**', index: 2, encryptGeekId: 'candidate-2', createdAt: Date.now() }`);
+  const opensBefore = (await f.state()).opens.length;
+  const result = await f.api.runFavorite({ kind: 'set', candidateTarget: '张**', candidateIndex: 2, desired: 'saved' });
+  assert.match(result, /已收藏/);
+  assert.equal((await f.state()).opens.length, opensBefore, '不应重新打开详情');
+  assert.deepEqual((await f.state()).favoriteClicks, ['candidate-2']);
+  assert.deepEqual(await f.residue(), { details: 0, iframes: 0 });
+  assert.equal(await f.page.evaluate('window.__bossCliOpenDetail'), undefined);
+});
+
+test('已打开详情身份与预览标记不一致时不复用，也不误收藏', options, async t => {
+  const f = await fixture(t, 'search');
+  await f.frame.evaluate('document.querySelectorAll(".geek-info-card")[1].querySelector(".name-label").click()');
+  await f.page.evaluate(`window.__bossCliOpenDetail = { source: 'search', name: '张**', index: 2, encryptGeekId: 'someone-else', createdAt: Date.now() }`);
+  await assert.rejects(f.api.runFavorite({ kind: 'set', candidateTarget: '张**', candidateIndex: 2, desired: 'saved' }), /快照/);
+  assert.deepEqual((await f.state()).favoriteClicks, []);
+  assert.deepEqual(await f.residue(), { details: 0, iframes: 0 });
 });
 
 for (const source of ['search', 'recommend', 'favorites']) {

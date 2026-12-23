@@ -70,6 +70,8 @@ export declare function implRecommend(jobKeyword?: string, options?: RecommendLi
 export declare function implPreview(opts: {
     candidateTarget: string;
     candidateIndex?: number;
+    keepOpen?: boolean;
+    closeOnly?: boolean;
 }): Promise<string>;
 export declare function implRecommendGreet(opts: {
     candidateTarget: string;

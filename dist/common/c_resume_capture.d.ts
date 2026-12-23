@@ -43,8 +43,11 @@ export type CResumeCaptureOutcome = {
     visibleIframes?: number;
 };
 /**
- * 在已出现 `c-resume` iframe 的页面上，对 iframe 整框截图并关闭弹层。
+ * 在已出现 `c-resume` iframe 的页面上，对 iframe 整框截图。
  * `preOpenViewport` 为打开弹层前的视口快照，请用 `snapshotBossPageViewport(page)`（`page.viewport()` 常为 null 时勿直接用默认尺寸）。
+ * 默认截图后关闭弹层；`options.closePanel === false` 时保留弹层（供 `boss preview --keep-open` → `boss favorite` 衔接）。
  */
-export declare function captureCResumeIframeToFile(page: Page, preOpenViewport: Awaited<ReturnType<Page['viewport']>>, absPath: string): Promise<CResumeCaptureOutcome>;
+export declare function captureCResumeIframeToFile(page: Page, preOpenViewport: Awaited<ReturnType<Page['viewport']>>, absPath: string, options?: {
+    closePanel?: boolean;
+}): Promise<CResumeCaptureOutcome>;
 //# sourceMappingURL=c_resume_capture.d.ts.map

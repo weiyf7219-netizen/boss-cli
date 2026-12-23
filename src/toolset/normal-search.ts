@@ -3,6 +3,7 @@ import { TimeoutError } from 'puppeteer-core';
 import type { ElementHandle, Frame, HTTPRequest, HTTPResponse, Page } from 'puppeteer-core';
 import { RESUME_PREVIEW_OPEN_GAP_MS, sleepRandom } from '../browser/index.js';
 import { withBossSessionPage } from '../common/boss_session_page.js';
+import { closeCResumePanel } from '../common/c_resume_capture.js';
 import type { EnvelopeMeta } from '../contract/envelope.js';
 import {
   type GreetCardDialogState,
@@ -3199,6 +3200,13 @@ export async function runNormalSearch(opts: NormalSearchOptions = {}, withSessio
   }
   try {
     return await withSessionPage(async (page) => {
+      // 上一轮 preview --keep-open 可能保留了详情弹层；搜索前先关净，避免遮挡/残留。
+      try {
+        if (!await closeCResumePanel(page)) throw new Error('已有在线简历弹层未确认关净；未开始搜索。');
+        await page.evaluate(`(() => { delete window["__bossCliOpenDetail"]; })()`);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('未确认关净')) throw error;
+      }
       await invalidateSearchSnapshots(page);
       let frame = await ensureInNormalSearchPage(page);
       if (!kw) {

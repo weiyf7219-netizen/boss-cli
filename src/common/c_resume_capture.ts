@@ -316,14 +316,17 @@ async function resetHostFrameScrollToTop(page: Page): Promise<void> {
 }
 
 /**
- * 在已出现 `c-resume` iframe 的页面上，对 iframe 整框截图并关闭弹层。
+ * 在已出现 `c-resume` iframe 的页面上，对 iframe 整框截图。
  * `preOpenViewport` 为打开弹层前的视口快照，请用 `snapshotBossPageViewport(page)`（`page.viewport()` 常为 null 时勿直接用默认尺寸）。
+ * 默认截图后关闭弹层；`options.closePanel === false` 时保留弹层（供 `boss preview --keep-open` → `boss favorite` 衔接）。
  */
 export async function captureCResumeIframeToFile(
   page: Page,
   preOpenViewport: Awaited<ReturnType<Page['viewport']>>,
   absPath: string,
+  options: { closePanel?: boolean } = {},
 ): Promise<CResumeCaptureOutcome> {
+  const shouldClosePanel = options.closePanel !== false;
   try {
     await setTempHeight(page, preOpenViewport);
     await waitForVisibleCResumeIframeReady(page, 2_000);
@@ -361,12 +364,6 @@ export async function captureCResumeIframeToFile(
     }
     await writeFile(absPath, png);
 
-    await sleepRandom(
-      C_RESUME_CLOSE_AFTER_CAPTURE_DELAY_MS,
-      C_RESUME_CLOSE_AFTER_CAPTURE_DELAY_MS,
-    );
-    const closed = await closeCResumePanel(page);
-
     const scale = preOpenViewport?.deviceScaleFactor ?? 1;
     const pixels = box.width * box.height * scale * scale;
     const threshold = blankBytesPerPixelThreshold();
@@ -376,6 +373,16 @@ export async function captureCResumeIframeToFile(
       visibleIframes > 1
         ? `截图前页面上有 ${visibleIframes} 个可见在线简历面板，上一次弹层没关净——这是已知会截到旧空壳的成因。`
         : '';
+
+    // 空壳截图无论是否 keep-open 都要关层（preview 会关层后重试）；正常/临界截图按调用方意愿决定。
+    let closed = true;
+    if (shouldClosePanel || verdict === 'blank') {
+      await sleepRandom(
+        C_RESUME_CLOSE_AFTER_CAPTURE_DELAY_MS,
+        C_RESUME_CLOSE_AFTER_CAPTURE_DELAY_MS,
+      );
+      closed = await closeCResumePanel(page);
+    }
 
     if (verdict === 'blank') {
       const detail = [
@@ -399,7 +406,7 @@ export async function captureCResumeIframeToFile(
       };
     }
 
-    if (!closed) {
+    if (shouldClosePanel && !closed) {
       // 截图本身有效，但下一次 preview 会截到这个残留面板，必须让调用方看到。
       return {
         ok: true,
