@@ -19,6 +19,7 @@
 ### 修复
 
 - `boss preview` 在线简历空壳：启动参数补 `CalculateNativeWinOcclusion` 到 `--disable-features`（窗口被遮挡/锁屏时 canvas 停止绘制）；就绪判定改为检查 canvas 是否真有已绘制像素；空壳时拉前台重试一次。
+- `boss preview` 推荐列表页大序号（`index≥20`）在线简历截图空壳：列表滚动较深时宿主 frame 文档 scrollTop 很大，iframe 元素截图会截到空白区域；`captureCResumeIframeToFile` 在截图前把宿主 frame 文档滚动位置归零（`resetHostFrameScrollToTop`），实测推荐页 #25/#40/#500 均可读到正文。
 
 ## 0.8.13（2026-12-07）
 

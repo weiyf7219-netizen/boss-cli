@@ -292,6 +292,29 @@ export type CResumeCaptureOutcome = {
   visibleIframes?: number;
 };
 
+/** 把承载 c-resume iframe 的 frame 文档滚回顶部；规避「列表滚到较深位置后 iframe 截图空白（空壳）」。 */
+async function resetHostFrameScrollToTop(page: Page): Promise<void> {
+  for (const frame of page.frames()) {
+    try {
+      const has = await frame.evaluate(
+        (sel) => Boolean(document.querySelector(sel)),
+        C_RESUME_IFRAME_SELECTOR,
+      );
+      if (!has) continue;
+      await frame.evaluate(() => {
+        try {
+          if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+          window.scrollTo(0, 0);
+        } catch {
+          /* ignore */
+        }
+      });
+    } catch {
+      /* detached / cross-origin */
+    }
+  }
+}
+
 /**
  * 在已出现 `c-resume` iframe 的页面上，对 iframe 整框截图并关闭弹层。
  * `preOpenViewport` 为打开弹层前的视口快照，请用 `snapshotBossPageViewport(page)`（`page.viewport()` 常为 null 时勿直接用默认尺寸）。
@@ -314,6 +337,9 @@ export async function captureCResumeIframeToFile(
     await iframe.evaluate(`((el) => {
       el.scrollIntoView({ block: "start", inline: "nearest" });
     })`);
+
+    // 列表滚动较深时宿主 frame 文档 scrollTop 很大，此时元素截图会截到空白（空壳）。截图前归零滚动。
+    await resetHostFrameScrollToTop(page);
 
     const box = await iframe.boundingBox();
     if (!box) {
