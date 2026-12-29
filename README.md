@@ -163,7 +163,7 @@ boss preview --indices 1,3,5
 
 `--indices` 不能与姓名、`--index`、`--keep-open`、`--close` 同时使用。按顺序逐个预览，单个失败继续下一个，输出按 `## 序号 N` 分块并以「批量预览完成」汇总；风控/登录失效/本地节流立即停止。
 
-`preview`（单条与批量）受本地节流限制：每次打开简历之间随机间隔 10–15 秒（不够就等待）；不设小时/日上限。状态文件 `~/.boss-cli/pace.json`。
+`preview`（单条与批量）、`search`、`recommend` 受本地节流限制：每次操作之间随机间隔 20–35 秒（不够就等待）；不设小时/日上限。状态文件 `~/.boss-cli/pace.json`。
 
 这两条命令可直接读取在线简历，无须先打招呼、索要附件或等对方回复。默认保存 PNG 并输出路径，不要求 OCR 密钥；开启 OCR 后仍保留路径与截图警告。`preview` 的 OCR 失败会报错，并保留已保存 PNG 的绝对路径和失败原因。成功预览不附加固定的每日额度提醒。OCR 是截图识别文本，页面折叠的“查看全部”等内容不会自动展开，因此不等同于结构化简历全文；当前也不提供简历 JSON 或附件下载命令。在线简历的查看权限与额度以账号权益及平台实际提示为准。
 
@@ -209,7 +209,7 @@ boss shutdown
 | `boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出；`--degree/--exp/--age/--active/--gender/--salary` 配置推荐页「筛选」面板（`--gender` 不限/男/女；`--salary` 为固定档位 3K以下/3-5K/5-10K/10-20K/20-50K/50K以上；支持 `本科及以上`、`3年及以上`、`40岁及以下` 等映射）；`--hide-viewed-14d` 同时设置平台「近期没有看过=近14天没有」与客户端未看过过滤；`--greetable/--unviewed/--no-history` 为客户端筛选 |
 | `boss search [关键词] [筛选参数] [--hide-viewed-14d] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--hide-viewed-14d` 使用平台「过滤近14天查看」筛选；`--page` 按平台分页前进（兼容页码分页与点击加载更多），`--json`/`--envelope` 输出结构化数据 |
 | `boss capabilities` | 输出机器可读的能力清单（筛选生效方式、分页、稳定 ID、退出码） |
-| `boss preview <姓名>` / `boss preview [姓名] --index <序号>` / `boss preview --indices 1,3,5` | 从当前推荐或搜索快照定位候选人，预览在线简历并保存截图，消耗平台查看额度（受本地节流限制，退出码 6） |
+| `boss preview <姓名>` / `boss preview [姓名] --index <序号>` / `boss preview --indices 1,3,5` | 从当前推荐或搜索快照定位候选人，预览在线简历并保存截图，消耗平台查看额度（受本地节流限制） |
 | `boss action resume` | 在当前候选人会话打开在线简历并保存截图，受平台权限与额度限制 |
 | `boss action history` | 在当前候选人会话读取“同事沟通”和“我的沟通”记录 |
 | `boss favorite --list` | 进入互动页并刷新「收藏牛人」，读取平台当前已加载收藏列表，创建独立序号快照 |

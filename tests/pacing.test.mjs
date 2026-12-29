@@ -21,7 +21,7 @@ function localNoon() {
   return new Date(2026, 11, 28, 12, 0, 0).getTime();
 }
 
-test('pace: 首次调用不等待并写入时间戳；二次调用按 10–15s 间隔等待', async (t) => {
+test('pace: 首次调用不等待并写入时间戳；二次调用按 20–35s 间隔等待', async (t) => {
   const dir = makeDir(t);
   const base = localNoon();
   const sleeps = [];

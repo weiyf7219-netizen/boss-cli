@@ -13,6 +13,8 @@ const { outputText } = ts.transpileModule(source, {
 
 function fixture() {
   const calls = [];
+
+  const paceCalls = [];
   const errors = [];
   const proc = { env: {}, exitCode: 0 };
   const imports = {
@@ -33,7 +35,7 @@ function fixture() {
     './banner.js': {},
     './version.js': { getPackageMeta: () => ({ version: '9.9.9-test' }) },
     '../common/busy_lock.js': {},
-    '../common/pacing.js': { paceAcquire: async () => {}, assertPaceAllowed: () => {} },
+    '../common/pacing.js': { paceAcquire: async (cmd) => { paceCalls.push(cmd); }, assertPaceAllowed: () => {} },
     '../toolset/capabilities.js': { buildCapabilities: () => ({}) },
     '../contract/envelope.js': envelope,
   };
@@ -47,8 +49,14 @@ function fixture() {
       return imports[name];
     },
   });
-  return { calls, errors, proc, run: exports.runOneCommand };
+  return { calls, paceCalls, errors, proc, run: exports.runOneCommand };
 }
+
+test('recommend 每次调用经过本地节流', async () => {
+  const f = fixture();
+  await f.run(['recommend', '硬件']);
+  assert.deepEqual(f.paceCalls, ['recommend']);
+});
 
 test('recommend --all/--limit/筛选参数正确传递，且保留原始语义', async () => {
   const f = fixture();

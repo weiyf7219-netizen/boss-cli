@@ -39,6 +39,8 @@ const structuredResult = {
 
 function fixture(impl) {
   const calls = [];
+
+  const paceCalls = [];
   const out = [];
   const err = [];
   const proc = { env: {}, exitCode: 0 };
@@ -56,7 +58,7 @@ function fixture(impl) {
     './banner.js': {},
     './version.js': { getPackageMeta: () => ({ version: '9.9.9-test' }) },
     '../common/busy_lock.js': {},
-    '../common/pacing.js': { paceAcquire: async () => {}, assertPaceAllowed: () => {} },
+    '../common/pacing.js': { paceAcquire: async (cmd) => { paceCalls.push(cmd); }, assertPaceAllowed: () => {} },
     '../toolset/capabilities.js': { buildCapabilities: () => ({ schemaVersion: 1 }) },
     '../contract/envelope.js': envelope,
   };
@@ -73,8 +75,14 @@ function fixture(impl) {
       return imports[name];
     },
   });
-  return { calls, out, err, proc, run: exports.runOneCommand };
+  return { calls, paceCalls, out, err, proc, run: exports.runOneCommand };
 }
+
+test('search 每次调用经过本地节流', async () => {
+  const f = fixture(() => structuredResult.text);
+  await f.run(['search', 'FPGA']);
+  assert.deepEqual(f.paceCalls, ['search']);
+});
 
 test('search 默认仍输出纯文本', async () => {
   const f = fixture(() => structuredResult.text);

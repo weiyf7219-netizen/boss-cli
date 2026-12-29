@@ -278,7 +278,7 @@ function printHelp(): void {
       只关闭当前已打开的在线简历详情弹层，不打开新详情
   boss preview --indices 1,3,5
       批量预览同一快照的多个序号（逗号分隔）；不能与姓名、--index、--keep-open、--close 同时使用
-      每个序号逐个本地节流（10–15s/次）；单条失败继续，风控/登录失效立即停止
+      每个序号逐个本地节流（20–35s/次）；单条失败继续，风控/登录失效立即停止
       OCR 失败仍报错，并保留已保存 PNG 的绝对路径及失败原因
   boss favorite <姓名> 或 boss favorite [姓名] --index <序号> [--remove]
       根据当前页面从搜索、推荐或收藏列表的有效快照定位唯一候选人；不自动切页
@@ -854,6 +854,7 @@ export async function executeCommand(
       }
       page = pageNum;
     }
+    await paceAcquire('search');
     return implNormalSearch({
       keyword: keyword || undefined,
       jobKeyword: opts.job?.trim() || undefined,
@@ -1023,6 +1024,7 @@ export async function executeCommand(
       const value = opts[key]?.trim();
       if (value) filterOptions[key] = value;
     }
+    await paceAcquire('recommend');
     return implRecommend(jobKeyword || undefined, {
       all: flags.has('all'),
       ...(limit !== undefined ? { limit } : {}),
