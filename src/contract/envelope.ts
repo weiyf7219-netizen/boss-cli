@@ -100,7 +100,7 @@ export function buildErrorEnvelope(
 }
 
 /**
- * 稳定退出码：0 成功，1 一般错误，2 登录失效，3 风控，4 预算/权益，5 能力或参数不支持。
+ * 稳定退出码：0 成功，1 一般错误，2 登录失效，3 风控，4 预算/权益，5 能力或参数不支持，6 本地节流。
  * BOSS 的登录/风控/权益错误目前只有文案，先按文案归类；有明确错误类型后再优先用类型。
  */
 export function exitCodeForError(error: unknown): number {
@@ -109,6 +109,7 @@ export function exitCodeForError(error: unknown): number {
   const message = typeof record?.message === 'string' ? record.message : String(error);
   if (name === 'AuthExpiredError') return 2;
   if (name === 'RiskControlError') return 3;
+  if (name === 'PaceLimitError') return 6;
   if (error instanceof ContractError) {
     if (error.code === 'BUDGET_EXCEEDED') return 4;
     if (error.code === 'UNSUPPORTED_FILTER' || error.code === 'FEATURE_UNAVAILABLE') return 5;

@@ -9,6 +9,7 @@ import { CHAT_LIST_TABS, parseChatListTab, implChatAction, implLogin, implListCa
 import { printBossInteractiveBanner } from './banner.js';
 import { printPackageUpdateNoticeIfDue, printVersionInfo, runPackageUpdate, } from './version.js';
 import { acquireBusyLock, releaseBusyLock } from '../common/busy_lock.js';
+import { paceAcquire } from '../common/pacing.js';
 import { buildCapabilities } from '../toolset/capabilities.js';
 import { buildEnvelope, buildErrorEnvelope, exitCodeForError, } from '../contract/envelope.js';
 import { getPackageMeta } from './version.js';
@@ -222,6 +223,9 @@ function printHelp() {
       若判定不合适，执行 boss preview --close 关闭弹层（下一条 search/preview/favorite 也会先关净）
   boss preview --close
       只关闭当前已打开的在线简历详情弹层，不打开新详情
+  boss preview --indices 1,3,5
+      批量预览同一快照的多个序号（逗号分隔）；不能与姓名、--index、--keep-open、--close 同时使用
+      每个序号逐个本地节流（10–15s/次）；单条失败继续，风控/登录失效立即停止
       OCR 失败仍报错，并保留已保存 PNG 的绝对路径及失败原因
   boss favorite <姓名> 或 boss favorite [姓名] --index <序号> [--remove]
       根据当前页面从搜索、推荐或收藏列表的有效快照定位唯一候选人；不自动切页
@@ -813,24 +817,69 @@ export async function executeCommand(argv) {
         if (badFlags.length > 0) {
             die(`❌ preview 不支持该 flag: --${badFlags[0]}`);
         }
-        const unsupportedOpts = Object.keys(opts).filter((key) => key !== 'index');
+        const unsupportedOpts = Object.keys(opts).filter((key) => key !== 'index' && key !== 'indices');
         if (unsupportedOpts.length > 0) {
             die(`❌ preview 不支持: --${unsupportedOpts[0]}`);
         }
         const candidateTarget = rest.join(' ').trim();
+        const keepOpen = flags.has('keep-open');
+        const closeOnly = flags.has('close');
+        // 批量：--indices 1,3,5（同一列表快照内按序号依次预览；每个序号单独过本地节流）
+        if (opts.indices !== undefined) {
+            if (candidateTarget || opts.index !== undefined || keepOpen || closeOnly) {
+                die('❌ preview --indices 不能与姓名、--index、--keep-open 或 --close 同时使用。');
+            }
+            const indicesRaw = opts.indices.trim();
+            if (!indicesRaw) {
+                die('❌ preview --indices 需要逗号分隔的序号，如 --indices 1,3,5');
+            }
+            const indices = [];
+            for (const part of indicesRaw.split(/[,，\s]+/).filter(Boolean)) {
+                if (!/^\d+$/.test(part)) {
+                    die(`❌ preview --indices 序号必须是从 1 开始的整数，当前值: ${part}`);
+                }
+                const value = Number(part);
+                if (!Number.isSafeInteger(value) || value < 1) {
+                    die(`❌ preview --indices 序号必须是从 1 开始的整数，当前值: ${part}`);
+                }
+                if (!indices.includes(value))
+                    indices.push(value);
+            }
+            if (indices.length === 0) {
+                die('❌ preview --indices 需要逗号分隔的序号，如 --indices 1,3,5');
+            }
+            let okCount = 0;
+            let failCount = 0;
+            for (const index of indices) {
+                await paceAcquire('preview');
+                try {
+                    const text = await implPreview({ candidateTarget: '', candidateIndex: index });
+                    okCount += 1;
+                    console.log(`## 序号 ${index}\n${text}`);
+                }
+                catch (e) {
+                    if (e instanceof Error && (e.name === 'RiskControlError' || e.name === 'AuthExpiredError' || e.name === 'PaceLimitError')) {
+                        throw e;
+                    }
+                    failCount += 1;
+                    console.log(`## 序号 ${index} 预览失败：${e instanceof Error ? e.message : String(e)}`);
+                }
+            }
+            return `批量预览完成：成功 ${okCount}，失败 ${failCount}（共 ${indices.length}）`;
+        }
         const indexRaw = opts.index;
         const candidateIndex = indexRaw === undefined ? undefined : Number(indexRaw);
         if (candidateIndex !== undefined && (!Number.isSafeInteger(candidateIndex) || candidateIndex < 1)) {
             die(`❌ preview --index 必须是从 1 开始的整数，当前值: ${indexRaw}`);
         }
-        const keepOpen = flags.has('keep-open');
-        const closeOnly = flags.has('close');
         if (closeOnly && (candidateTarget || candidateIndex !== undefined || keepOpen)) {
             die('❌ preview --close 不能与姓名、--index 或 --keep-open 同时使用。');
         }
         if (!closeOnly && !candidateTarget && candidateIndex === undefined) {
             die('❌ 用法: preview <姓名> 或 preview [姓名] --index <序号> [--keep-open]；或 preview --close');
         }
+        if (!closeOnly)
+            await paceAcquire('preview');
         return implPreview({
             candidateTarget,
             ...(candidateIndex !== undefined ? { candidateIndex } : {}),

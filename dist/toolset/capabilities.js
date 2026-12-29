@@ -81,8 +81,8 @@ export function buildCapabilities(cliVersion) {
                 output: { text: true, json: false, envelope: false },
             },
             preview: {
-                filters: filters({ index: 'server' }),
-                pagination: { mode: 'none', note: '只预览当前列表中的一名候选人' },
+                filters: filters({ index: 'server', indices: 'client' }),
+                pagination: { mode: 'none', note: '单条 --index 或批量 --indices 1,3,5；逐个本地节流（10–15s/次）' },
                 output: { text: true, json: false, envelope: false },
             },
             greet: {

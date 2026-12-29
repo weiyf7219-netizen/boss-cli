@@ -39,6 +39,7 @@ test('exitCodeForError: 登录/风控/预算/用法/一般', () => {
   assert.equal(exitCodeForError(Object.assign(new Error('请先登录'), { name: 'CliError' })), 2);
   assert.equal(exitCodeForError(new Error('触发风控，请人工处理')), 3);
   assert.equal(exitCodeForError(new Error('沟通权益已用完')), 4);
+  assert.equal(exitCodeForError(Object.assign(new Error('本地节流'), { name: 'PaceLimitError' })), 6);
   assert.equal(exitCodeForError(new Error('一般失败')), 1);
 });
 

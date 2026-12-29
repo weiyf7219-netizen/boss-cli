@@ -51,7 +51,7 @@ export declare class ContractError extends Error {
 export declare function buildEnvelope(command: string, data: unknown, meta: EnvelopeMeta, cliVersion: string): Envelope;
 export declare function buildErrorEnvelope(command: string, error: unknown, cliVersion: string): ErrorEnvelope;
 /**
- * 稳定退出码：0 成功，1 一般错误，2 登录失效，3 风控，4 预算/权益，5 能力或参数不支持。
+ * 稳定退出码：0 成功，1 一般错误，2 登录失效，3 风控，4 预算/权益，5 能力或参数不支持，6 本地节流。
  * BOSS 的登录/风控/权益错误目前只有文案，先按文案归类；有明确错误类型后再优先用类型。
  */
 export declare function exitCodeForError(error: unknown): number;

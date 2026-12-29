@@ -56,6 +56,7 @@ function fixture(impl) {
     './banner.js': {},
     './version.js': { getPackageMeta: () => ({ version: '9.9.9-test' }) },
     '../common/busy_lock.js': {},
+    '../common/pacing.js': { paceAcquire: async () => {}, assertPaceAllowed: () => {} },
     '../toolset/capabilities.js': { buildCapabilities: () => ({ schemaVersion: 1 }) },
     '../contract/envelope.js': envelope,
   };
