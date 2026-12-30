@@ -7,7 +7,7 @@ export { parseFilterLabels, normalizeFilterLabel, parseRangeArg, expTokenToIndex
 export type { NormalSearchOptions };
 export { runReload } from './reload.js';
 export { runFavorite, type FavoriteCommand } from './favorite.js';
-import { type RecommendListOptions } from './recommend.js';
+import { type RecommendListOptions, type RecommendCommandResult } from './recommend.js';
 import { type BatchGreetOptions } from './greet.js';
 export type { ChatPageAction };
 export type { DeepSearchGeekItem } from './deep-search.js';
@@ -67,6 +67,8 @@ export declare function implBossSearchSet(opts: {
     bonusRequirements?: string[];
 }): Promise<string>;
 export declare function implRecommend(jobKeyword?: string, options?: RecommendListOptions): Promise<string>;
+export declare function implRecommendStructured(jobKeyword?: string, options?: RecommendListOptions): Promise<RecommendCommandResult>;
+export type { RecommendCommandResult };
 export declare function implPreview(opts: {
     candidateTarget: string;
     candidateIndex?: number;

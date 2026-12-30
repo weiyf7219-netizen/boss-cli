@@ -32,6 +32,7 @@ import {
   parseFilterLabels,
   implOpenChat,
   implRecommend,
+  implRecommendStructured,
   implPreview,
   implRecommendGreet,
   implRecommendGreetBatch,
@@ -40,6 +41,7 @@ import {
   implSendMessage,
   type ChatPageAction,
   type ListCandidatesOptions,
+  type RecommendCommandResult,
 } from '../toolset/index.js';
 import { printBossInteractiveBanner } from './banner.js';
 import {
@@ -214,14 +216,15 @@ function printHelp(): void {
       BOSS 蓝领约面单人流程；默认 dry-run，显式 --confirm 才写；提交前校验上下文/重复/额度，提交后回读面试邀请并发送固定通知；首版无 batch
   boss jd <name>
       读取指定职位 JD，缓存到 ~/.boss-cli/jd/ 下的 .md；命中已有缓存时直接返回，不访问职位页
-  boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]
+  boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history] [--json|--envelope]
       进入推荐页并读取推荐列表；带岗位关键字时先在岗位下拉中模糊匹配并切换
       --all  滚动加载到平台末页（不设人数上限）；--limit 同时作为加载目标和输出上限
       --degree / --exp / --age / --active  平台筛选：学历 / 经验 / 年龄 / 活跃度（会打开并提交推荐页「筛选」面板）
       --gender / --salary  平台筛选：性别（不限 / 男 / 女）、薪资待遇（单选固定档位：3K以下 / 3-5K / 5-10K / 10-20K / 20-50K / 50K以上）
       --greetable / --unviewed / --no-history  客户端筛选：仅可打招呼 / 仅未看过 / 仅无同事沟通
       --hide-viewed-14d / --hide-viewed  平台筛选「近期没有看过=近14天没有」＋客户端仅未看过
-      输出仍按“常规推荐 / 打招呼产生的推荐”两组展示；序号是平台列表原始序号
+      --json / --envelope  输出结构化结果（candidates[] 含 index/geekId/name/platform/baseInfo/expect/experience/advantage/highlights/canGreet/hasHistoryChat/hasViewed）；--envelope 额外输出 meta
+      默认输出仍按“常规推荐 / 打招呼产生的推荐”两组展示；序号是平台列表原始序号
   boss search [关键词] [--job <岗位>] [--city <城市>] [--school <院校要求>]
               [--degree <学历>|--degree-range <下限-上限>]
               [--exp <经验要求>|--exp-range <下限-上限>]
@@ -521,7 +524,7 @@ function serializeStructuredResult(
  */
 export async function executeCommand(
   argv: string[],
-): Promise<string | NormalSearchCommandResult | ListCommandResult> {
+): Promise<string | NormalSearchCommandResult | ListCommandResult | RecommendCommandResult> {
   if (argv.length === 0) {
     die('❌ 空命令');
   }
@@ -1000,7 +1003,7 @@ export async function executeCommand(
     if (rest[0] === 'preview') {
       die('❌ 请改用: boss preview <姓名>（已不再使用 recommend preview）');
     }
-    const allowedFlags = new Set(['all', 'greetable', 'unviewed', 'hide-viewed-14d', 'hide-viewed', 'no-history']);
+    const allowedFlags = new Set(['all', 'greetable', 'unviewed', 'hide-viewed-14d', 'hide-viewed', 'no-history', 'json', 'envelope']);
     const badFlags = Array.from(flags).filter((flag) => !allowedFlags.has(flag));
     if (badFlags.length > 0) die(usage);
     const allowedOpts = new Set(['limit', 'degree', 'exp', 'age', 'active', 'gender', 'salary']);
@@ -1025,7 +1028,7 @@ export async function executeCommand(
       if (value) filterOptions[key] = value;
     }
     await paceAcquire('recommend');
-    return implRecommend(jobKeyword || undefined, {
+    const recommendOptions = {
       all: flags.has('all'),
       ...(limit !== undefined ? { limit } : {}),
       greetable: flags.has('greetable'),
@@ -1033,7 +1036,11 @@ export async function executeCommand(
       noHistory: flags.has('no-history'),
       ...filterOptions,
       ...(viewed14d ? { viewed14d: true } : {}),
-    });
+    };
+    if (flags.has('json') || flags.has('envelope')) {
+      return implRecommendStructured(jobKeyword || undefined, recommendOptions);
+    }
+    return implRecommend(jobKeyword || undefined, recommendOptions);
   }
 
   if (cmd === 'greet-batch') {
@@ -1132,13 +1139,14 @@ function hasSwitch(argv: string[], name: string): boolean {
   return argv.some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
 }
 
-function printCommandResult(result: string | NormalSearchCommandResult | ListCommandResult, argv: string[]): void {
+function printCommandResult(result: string | NormalSearchCommandResult | ListCommandResult | RecommendCommandResult, argv: string[]): void {
   if (typeof result === 'string') {
     printStdout(result);
     return;
   }
   if (hasSwitch(argv, 'envelope')) {
-    const action = normalizeSubcommand(argv[0] ?? '') === 'list' ? 'list' : 'search';
+    const command = normalizeSubcommand(argv[0] ?? '');
+    const action = command === 'list' ? 'list' : command === 'recommend' ? 'recommend' : 'search';
     console.log(
       JSON.stringify(
         buildEnvelope(action, result.data, result.meta, cliVersionSafe()),

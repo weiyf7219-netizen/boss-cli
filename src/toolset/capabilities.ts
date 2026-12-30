@@ -86,7 +86,7 @@ export function buildCapabilities(cliVersion: string) {
         }),
         note: 'degree/exp/age/active/gender/salary 会配置推荐页「筛选」面板（salary 为单选固定档位：3K以下/3-5K/5-10K/10-20K/20-50K/50K以上）；hide-viewed-14d 设置平台「近期没有看过=近14天没有」并保留客户端未看过过滤；每次调用受本地节流（20–35s/次）',
         pagination: { mode: 'scroll', note: '--all 滚动到末页；--limit 同时限制加载目标与输出' },
-        output: { text: true, json: false, envelope: false },
+        output: { text: true, json: true, envelope: true },
       } as CommandCapability,
       list: {
         filters: filters({ unread: 'client', all: 'server', limit: 'server', tab: 'server' }),

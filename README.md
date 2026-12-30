@@ -206,7 +206,7 @@ boss shutdown
 | `boss list [--unread] [--all|--limit <数量>] [--tab <分类>] [--json|--envelope]` | 读取全部或未读聊天列表；`--json/--envelope` 返回结构化列表 |
 | `boss chat <姓名> [--strict] [--json|--envelope]` | 打开已有会话，默认包含匹配，`--strict` 精确匹配；输出摘要和当前已加载消息；`--json/--envelope` 输出结构化会话摘要（candidateReplyCount / hasIncomingHumanMessage / hasOutgoingMessage / lastIncomingMessages / lastOutgoingMessages / recentMessages） |
 | `boss chat [姓名] --index <序号> [--unread] [--strict] [--json|--envelope]` | 按聊天列表序号打开会话，提供姓名时同时校验姓名；支持结构化输出 |
-| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出；`--degree/--exp/--age/--active/--gender/--salary` 配置推荐页「筛选」面板（`--gender` 不限/男/女；`--salary` 为固定档位 3K以下/3-5K/5-10K/10-20K/20-50K/50K以上；支持 `本科及以上`、`3年及以上`、`40岁及以下` 等映射）；`--hide-viewed-14d` 同时设置平台「近期没有看过=近14天没有」与客户端未看过过滤；`--greetable/--unviewed/--no-history` 为客户端筛选 |
+| `boss recommend [岗位关键字] [--all] [--limit <数量>] [--degree <学历>] [--exp <经验>] [--age <年龄>] [--active <活跃度>] [--gender <性别>] [--salary <薪资待遇>] [--greetable] [--unviewed] [--hide-viewed-14d] [--no-history] [--json\|--envelope]` | 进入推荐页并读取列表；`--all` 滚动到末页，`--limit` 限定加载与输出；`--degree/--exp/--age/--active/--gender/--salary` 配置推荐页「筛选」面板（`--gender` 不限/男/女；`--salary` 为固定档位 3K以下/3-5K/5-10K/10-20K/20-50K/50K以上；支持 `本科及以上`、`3年及以上`、`40岁及以下` 等映射）；`--hide-viewed-14d` 同时设置平台「近期没有看过=近14天没有」与客户端未看过过滤；`--greetable/--unviewed/--no-history` 为客户端筛选；`--json/--envelope` 输出结构化 `candidates[]`（含 `platform:"boss"`、`geekId`、`baseInfo`、`expect`、`experience`、`advantage` 等） |
 | `boss search [关键词] [筛选参数] [--hide-viewed-14d] [--page <页码>] [--json|--envelope]` | 进入搜索页，显式提供关键词才查询并输出本轮结果；`--hide-viewed-14d` 使用平台「过滤近14天查看」筛选；`--page` 按平台分页前进（兼容页码分页与点击加载更多），`--json`/`--envelope` 输出结构化数据 |
 | `boss capabilities` | 输出机器可读的能力清单（筛选生效方式、分页、稳定 ID、退出码） |
 | `boss preview <姓名>` / `boss preview [姓名] --index <序号>` / `boss preview --indices 1,3,5` | 从当前推荐或搜索快照定位候选人，预览在线简历并保存截图，消耗平台查看额度（受本地节流限制） |
@@ -280,6 +280,7 @@ boss recommend "硬件工程师" --all                 # 滚动到平台末页�
 boss recommend "硬件工程师" --limit 50            # 加载并最多输出 50 人
 boss recommend "硬件工程师" --degree "本科及以上" --exp "3年及以上" --age "40岁及以下" --active "本月活跃" --hide-viewed-14d  # 配置推荐页平台筛选
 boss recommend "硬件工程师" --greetable --no-history  # 只保留可打招呼、无同事沟通的人（客户端）
+boss recommend "硬件工程师" --all --json > cards.json  # 结构化输出，可直接交给 tools/screen.mjs
 ```
 
 - `--degree` / `--exp` / `--age` / `--active` / `--gender` / `--salary` 会打开推荐页「筛选」面板、清除旧筛选后设置并点击「确定」；`--gender` 取 不限/男/女，`--salary` 只认平台固定档位（3K以下 / 3-5K / 5-10K / 10-20K / 20-50K / 50K以上，无法精确对应时报错并列出可选值）；支持按计划/岗位档案常见写法映射：`本科及以上` 展开为 本科+硕士+博士，`3年及以上` 展开为 3-5年+5-10年+10年以上，`40岁及以下` 设为年龄滑块 16-40，`近30日活跃` 映射为 `本月活跃`。

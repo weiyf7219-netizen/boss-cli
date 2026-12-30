@@ -1,4 +1,21 @@
 import type { Frame, Page } from 'puppeteer-core';
+import type { EnvelopeMeta } from '../contract/envelope.js';
+export type RecommendCommandData = {
+    kind: 'recommend-list';
+    job: string | null;
+    count: number;
+    total: number;
+    filtered: boolean;
+    notes: string[];
+    candidates: Array<RecommendCandidate & {
+        platform: 'boss';
+    }>;
+};
+export type RecommendCommandResult = {
+    text: string;
+    data: RecommendCommandData;
+    meta: EnvelopeMeta;
+};
 export type RecommendCandidate = {
     index: number;
     geekId: string;
@@ -101,4 +118,5 @@ export declare function openRecommendResumePreview(frame: Frame, target: string,
 }>;
 export declare function openCandidateListResumeDetail(frame: Frame, target: string, index?: number, source?: CandidateListSource): Promise<CandidateListSelection>;
 export declare function runRecommend(jobKeyword?: string, options?: RecommendListOptions): Promise<string>;
+export declare function runRecommendStructured(jobKeyword?: string, options?: RecommendListOptions): Promise<RecommendCommandResult>;
 //# sourceMappingURL=recommend.d.ts.map

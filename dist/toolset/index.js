@@ -12,7 +12,7 @@ import { runNormalSearch } from './normal-search.js';
 export { parseFilterLabels, normalizeFilterLabel, parseRangeArg, expTokenToIndex, degreeTokenToIndex, degreeSliderLabel, expSliderLabel, ageTokenToLabel, defaultSearchCityFromEnv, } from './normal-search.js';
 export { runReload } from './reload.js';
 export { runFavorite } from './favorite.js';
-import { runRecommend } from './recommend.js';
+import { runRecommend, runRecommendStructured } from './recommend.js';
 import { runPreview } from './preview.js';
 import { runRecommendGreet, runRecommendGreetBatch } from './greet.js';
 export { CHAT_LIST_TABS, parseChatListTab, };
@@ -85,6 +85,9 @@ export async function implBossSearchSet(opts) {
 }
 export async function implRecommend(jobKeyword, options = {}) {
     return runRecommend(jobKeyword, options);
+}
+export async function implRecommendStructured(jobKeyword, options = {}) {
+    return runRecommendStructured(jobKeyword, options);
 }
 export async function implPreview(opts) {
     return runPreview(opts);

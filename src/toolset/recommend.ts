@@ -9,6 +9,23 @@ import {
 } from '../browser/index.js';
 import { withBossSessionPage } from '../common/boss_session_page.js';
 import { ensurePage } from '../common/ensure_page.js';
+import type { EnvelopeMeta } from '../contract/envelope.js';
+
+export type RecommendCommandData = {
+  kind: 'recommend-list';
+  job: string | null;
+  count: number;
+  total: number;
+  filtered: boolean;
+  notes: string[];
+  candidates: Array<RecommendCandidate & { platform: 'boss' }>;
+};
+
+export type RecommendCommandResult = {
+  text: string;
+  data: RecommendCommandData;
+  meta: EnvelopeMeta;
+};
 
 const BOSS_CHAT_RECOMMEND_URL = 'https://www.zhipin.com/web/chat/recommend';
 
@@ -1214,10 +1231,10 @@ export async function openCandidateListResumeDetail(
   return selected;
 }
 
-export async function runRecommend(
+async function collectRecommend(
   jobKeyword?: string,
   options: RecommendListOptions = {},
-): Promise<string> {
+): Promise<RecommendCommandResult> {
   const filterSelection = buildRecommendFilterSelection(options);
   try {
     return await withBossSessionPage(async (page) => {
@@ -1233,22 +1250,56 @@ export async function runRecommend(
       const candidates = filterRecommendCandidates(all, options);
       const title = selectedJob ? `当前岗位：${selectedJob}` : '当前岗位：默认';
       const filtered = options.greetable || options.unviewed || options.noHistory || filterSelection.hasAny;
-      if (!options.all && options.limit === undefined && !filtered) {
-        return [title, '', renderRecommendList(candidates)].join('\n');
-      }
       const notes: string[] = [];
-      if (options.all) notes.push('已滚动加载到末页');
-      if (options.limit !== undefined) notes.push(`最多 ${options.limit} 人`);
-      if (options.greetable) notes.push('仅可打招呼');
-      if (options.unviewed) notes.push('仅未看过');
-      if (options.noHistory) notes.push('仅无同事沟通');
-      notes.push(...recommendFilterNotes(filterSelection));
-      const summary = filtered ? `筛选后：${candidates.length}/${all.length} 人` : `已加载：${candidates.length} 人`;
-      return [`${title}｜${notes.join('｜')}`, summary, '', renderRecommendList(candidates)].join('\n');
+      let text: string;
+      if (!options.all && options.limit === undefined && !filtered) {
+        text = [title, '', renderRecommendList(candidates)].join('\n');
+      } else {
+        if (options.all) notes.push('已滚动加载到末页');
+        if (options.limit !== undefined) notes.push(`最多 ${options.limit} 人`);
+        if (options.greetable) notes.push('仅可打招呼');
+        if (options.unviewed) notes.push('仅未看过');
+        if (options.noHistory) notes.push('仅无同事沟通');
+        notes.push(...recommendFilterNotes(filterSelection));
+        const summary = filtered ? `筛选后：${candidates.length}/${all.length} 人` : `已加载：${candidates.length} 人`;
+        text = [`${title}｜${notes.join('｜')}`, summary, '', renderRecommendList(candidates)].join('\n');
+      }
+      const data: RecommendCommandData = {
+        kind: 'recommend-list',
+        job: selectedJob || null,
+        count: candidates.length,
+        total: all.length,
+        filtered,
+        notes,
+        candidates: candidates.map((candidate) => ({ platform: 'boss', ...candidate })),
+      };
+      const meta: EnvelopeMeta = {
+        fetchedAt: new Date().toISOString(),
+        total: candidates.length,
+        loadedTotal: all.length,
+        filtered,
+        notes,
+        stopReason: options.all ? 'end' : (options.limit !== undefined ? 'limit' : null),
+      };
+      return { text, data, meta };
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     throw new Error(`读取推荐列表失败：${message}`, { cause: e });
   }
+}
+
+export async function runRecommend(
+  jobKeyword?: string,
+  options: RecommendListOptions = {},
+): Promise<string> {
+  return (await collectRecommend(jobKeyword, options)).text;
+}
+
+export async function runRecommendStructured(
+  jobKeyword?: string,
+  options: RecommendListOptions = {},
+): Promise<RecommendCommandResult> {
+  return await collectRecommend(jobKeyword, options);
 }
 

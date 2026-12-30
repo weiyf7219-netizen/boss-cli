@@ -49,7 +49,7 @@ export {
 export type { NormalSearchOptions };
 export { runReload } from './reload.js';
 export { runFavorite, type FavoriteCommand } from './favorite.js';
-import { runRecommend, type RecommendListOptions } from './recommend.js';
+import { runRecommend, runRecommendStructured, type RecommendListOptions, type RecommendCommandResult } from './recommend.js';
 import { runPreview } from './preview.js';
 import { runRecommendGreet, runRecommendGreetBatch, type BatchGreetOptions } from './greet.js';
 export type { ChatPageAction };
@@ -205,6 +205,14 @@ export async function implRecommend(
 ): Promise<string> {
   return runRecommend(jobKeyword, options);
 }
+
+export async function implRecommendStructured(
+  jobKeyword?: string,
+  options: RecommendListOptions = {},
+): Promise<RecommendCommandResult> {
+  return runRecommendStructured(jobKeyword, options);
+}
+export type { RecommendCommandResult };
 
 export async function implPreview(opts: {
   candidateTarget: string;

@@ -27,6 +27,10 @@ function fixture() {
         calls.push({ command: 'recommend', jobKeyword, options });
         return 'recommend-ok';
       },
+      implRecommendStructured: async (jobKeyword, options) => {
+        calls.push({ command: 'recommend-structured', jobKeyword, options });
+        return { text: 'recommend-ok', data: { kind: 'recommend-list', candidates: [] }, meta: {} };
+      },
       implRecommendGreetBatch: async (options) => {
         calls.push({ command: 'greet-batch', options });
         return 'batch-ok';
@@ -51,6 +55,13 @@ function fixture() {
   });
   return { calls, paceCalls, errors, proc, run: exports.runOneCommand };
 }
+
+test('recommend --json returns structured result', async () => {
+  const f = fixture();
+  await f.run(['recommend', '硬件', '--all', '--json']);
+  assert.equal(f.calls[0].command, 'recommend-structured');
+  assert.equal(f.calls[0].options.all, true);
+});
 
 test('recommend 每次调用经过本地节流', async () => {
   const f = fixture();
